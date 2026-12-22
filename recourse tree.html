@@ -1,0 +1,2040 @@
+<!DOCTYPE html>
+<html lang="cs" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Satisfactory Výrobní Strom – Interaktivní Mapa</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            sat: {
+              bg: '#0b0e14',
+              panel: '#121722',
+              card: '#181f2e',
+              border: '#263046',
+              orange: '#fa9549',
+              amber: '#f59e0b',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0e14;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Jemná industriální mřížka na pozadí */
+    #viewport {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      cursor: grab;
+      background-color: #0b0e14;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to right, rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+      background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+      touch-action: none;
+    }
+    #viewport.grabbing {
+      cursor: grabbing;
+    }
+
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    #edges-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 6000px;
+      height: 4500px;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    /* Styly uzlů (krabiček) */
+    .node-card {
+      position: absolute;
+      width: 224px;
+      border-radius: 10px;
+      background: linear-gradient(165deg, rgba(24, 31, 46, 0.96) 0%, rgba(16, 21, 32, 0.98) 100%);
+      border: 1.5px solid #334155;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+      transition: opacity 0.2s ease, transform 0.12s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .node-card:hover {
+      z-index: 25 !important;
+      box-shadow: 0 14px 32px -4px rgba(0, 0, 0, 0.7), 0 0 16px rgba(250, 149, 73, 0.18);
+    }
+    .node-card.selected {
+      z-index: 30 !important;
+      box-shadow: 0 0 0 2px #fa9549, 0 18px 36px -4px rgba(0, 0, 0, 0.8), 0 0 24px rgba(250, 149, 73, 0.35);
+    }
+    .node-card.dimmed {
+      opacity: 0.2;
+      filter: grayscale(0.45);
+    }
+    .node-card.highlighted {
+      z-index: 20;
+    }
+    .node-card.dragging {
+      cursor: grabbing;
+      z-index: 40 !important;
+      transition: none;
+    }
+
+    /* Barevné stavy podle bilance */
+    .status-acute {
+      border-color: #ef4444;
+      box-shadow: 0 10px 24px -5px rgba(0, 0, 0, 0.6), 0 0 14px rgba(239, 68, 68, 0.28);
+    }
+    .status-acute .node-header {
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.24) 0%, rgba(239, 68, 68, 0.05) 100%);
+      border-bottom-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .status-deficit {
+      border-color: #f97316;
+      box-shadow: 0 10px 24px -5px rgba(0, 0, 0, 0.55), 0 0 12px rgba(249, 115, 22, 0.2);
+    }
+    .status-deficit .node-header {
+      background: linear-gradient(90deg, rgba(249, 115, 22, 0.2) 0%, rgba(249, 115, 22, 0.04) 100%);
+      border-bottom-color: rgba(249, 115, 22, 0.3);
+    }
+
+    .status-balanced {
+      border-color: #475569;
+    }
+    .status-balanced .node-header {
+      background: rgba(148, 163, 184, 0.08);
+      border-bottom-color: rgba(148, 163, 184, 0.2);
+    }
+
+    .status-surplus {
+      border-color: #22c55e;
+      box-shadow: 0 10px 24px -5px rgba(0, 0, 0, 0.55), 0 0 12px rgba(34, 197, 94, 0.16);
+    }
+    .status-surplus .node-header {
+      background: linear-gradient(90deg, rgba(34, 197, 94, 0.2) 0%, rgba(34, 197, 94, 0.04) 100%);
+      border-bottom-color: rgba(34, 197, 94, 0.28);
+    }
+
+    /* Spojnice SVG */
+    .edge-path {
+      fill: none;
+      stroke-linecap: round;
+      transition: opacity 0.2s ease, stroke 0.2s ease, stroke-width 0.2s ease;
+    }
+    .edge-label-bg {
+      transition: opacity 0.2s ease;
+    }
+    .edge-label-text {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 600;
+      transition: opacity 0.2s ease;
+    }
+    .edge-dimmed {
+      opacity: 0.1 !important;
+    }
+    .edge-highlighted {
+      opacity: 1 !important;
+      filter: drop-shadow(0 0 5px rgba(250, 149, 73, 0.5));
+    }
+
+    /* Scrollbar pro inspektor */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0e14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2b364e;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    /* Umožnit psaní do inputů */
+    input, select, textarea {
+      user-select: text;
+    }
+
+    /* Range slider styl */
+    input[type="range"] {
+      accent-color: #fa9549;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen bg-sat-bg text-slate-200 overflow-hidden">
+
+  <!-- HORNÍ OVLÁDACÍ PANEL (TOOLBAR) -->
+  <header class="z-40 bg-sat-panel/95 border-b border-sat-border px-3 py-2 backdrop-blur-md shrink-0 shadow-lg">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <!-- Logo a název -->
+      <div class="flex items-center gap-2.5 pr-2">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center shadow-md shadow-orange-500/20 border border-orange-400/30">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm font-bold tracking-tight text-white leading-none">Satisfactory <span class="text-sat-orange">Mapa</span></h1>
+          <p class="text-[10px] text-slate-400 leading-tight mt-0.5">Interaktivní výrobní strom (DAG)</p>
+        </div>
+      </div>
+
+      <!-- Filtry -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Tier filtr -->
+        <div class="flex items-center gap-2 bg-slate-900/80 border border-sat-border rounded-lg px-2.5 py-1.5">
+          <label for="tierRange" class="text-[11px] font-medium text-slate-300 whitespace-nowrap">Aktuální Tier:</label>
+          <input id="tierRange" type="range" min="1" max="9" value="9" class="w-16 sm:w-20 cursor-pointer h-1.5">
+          <span id="tierValue" class="font-mono text-xs font-bold text-sat-orange w-4 text-center">9</span>
+        </div>
+
+        <!-- Filtr stromu / suroviny -->
+        <select id="treeFilter" class="bg-slate-900/80 border border-sat-border text-xs text-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sat-orange cursor-pointer">
+          <option value="all">Všechny stromy</option>
+          <option value="Iron Ore">Iron Ore (Železo)</option>
+          <option value="Copper Ore">Copper Ore (Měď)</option>
+          <option value="Limestone">Limestone (Vápenec)</option>
+          <option value="Coal/Steel">Coal / Steel (Ocel)</option>
+          <option value="Caterium">Caterium</option>
+          <option value="Crude Oil">Crude Oil (Ropa)</option>
+          <option value="Raw Quartz">Raw Quartz (Křemen)</option>
+          <option value="Sulfur">Sulfur (Síra)</option>
+          <option value="Bauxite">Bauxite (Hliník)</option>
+          <option value="Uranium">Uranium</option>
+          <option value="Water">Water (Voda)</option>
+          <option value="Nitrogen Gas">Nitrogen Gas (Dusík)</option>
+          <option value="SAM">SAM (Ficsite / Quantum)</option>
+        </select>
+
+        <!-- Filtr stavu -->
+        <select id="statusFilter" class="bg-slate-900/80 border border-sat-border text-xs text-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-sat-orange cursor-pointer">
+          <option value="all">Všechny stavy</option>
+          <option value="deficit">Pouze nedostatky (&lt; 0)</option>
+          <option value="acute">Akutní (&le; -100)</option>
+          <option value="balanced">Vyrovnané (0)</option>
+          <option value="surplus">Pouze přebytky (&gt; 0)</option>
+        </select>
+
+        <!-- Vyhledávání -->
+        <div class="relative">
+          <input id="searchInput" type="text" placeholder="Hledat položku..." class="bg-slate-900/80 border border-sat-border text-xs text-slate-200 rounded-lg pl-7 pr-2.5 py-1.5 w-36 sm:w-44 focus:outline-none focus:border-sat-orange placeholder:text-slate-500">
+          <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"/>
+          </svg>
+        </div>
+
+        <!-- Ovládání rozestupů (předvolby + Master slider + posuvníky X/Y) -->
+        <div class="flex flex-wrap items-center gap-1.5 bg-slate-900/80 border border-sat-border rounded-lg px-2 py-1">
+          <span class="text-[10px] font-medium text-slate-400 mr-0.5">Rozestupy:</span>
+          <button type="button" data-spacing="compact" class="spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Kompaktní</button>
+          <button type="button" data-spacing="normal" class="spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Normální</button>
+          <button type="button" data-spacing="spacious" class="spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-sat-orange text-slate-950 font-semibold transition">Vzdušné</button>
+          <button type="button" data-spacing="extra" class="spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Extra</button>
+          <!-- Master slider: jednotné škálování X i Y -->
+          <div class="flex items-center gap-1.5 ml-1 pl-2 border-l border-slate-700">
+            <label for="spacingScaleRange" class="text-[10px] font-medium text-slate-300 whitespace-nowrap">Škála rozestupů:</label>
+            <input id="spacingScaleRange" type="range" min="50" max="250" step="5" value="130" class="w-20 sm:w-24 cursor-pointer h-1.5">
+            <span id="spacingScaleValue" class="font-mono text-[10px] font-bold text-sat-orange w-9 text-right">130 %</span>
+          </div>
+          <div class="hidden xl:flex items-center gap-2 ml-1 pl-2 border-l border-slate-700">
+            <label for="gapXRange" class="text-[10px] text-slate-400">X:</label>
+            <input id="gapXRange" type="range" min="260" max="850" step="10" value="481" class="w-16 cursor-pointer h-1">
+            <span id="gapXValue" class="font-mono text-[10px] text-sat-orange w-7">481</span>
+            <label for="gapYRange" class="text-[10px] text-slate-400">Y:</label>
+            <input id="gapYRange" type="range" min="110" max="420" step="5" value="211" class="w-16 cursor-pointer h-1">
+            <span id="gapYValue" class="font-mono text-[10px] text-sat-orange w-7">211</span>
+          </div>
+        </div>
+
+        <!-- Import CSV -->
+        <label class="flex items-center gap-1.5 bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/35 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"/>
+          </svg>
+          <span class="hidden sm:inline">Importovat CSV</span>
+          <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden">
+        </label>
+
+        <!-- Synchronizace z Google Tabulky -->
+        <button id="syncSheetBtn" type="button" title="Synchronizovat živá data z publikované Google Tabulky" class="flex items-center gap-1.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+          <span class="hidden sm:inline">Sync z Tabulky</span>
+        </button>
+
+        <!-- Uzamčení uzlů -->
+        <button id="lockNodesBtn" type="button" title="Uzamknout nebo odemknout pozice všech uzlů" class="flex items-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-sat-border rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition">
+          <svg id="lockIcon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/>
+          </svg>
+          <span id="lockLabel" class="hidden sm:inline">Zamknout uzly</span>
+        </button>
+
+        <!-- Presety / Profily -->
+        <div class="flex items-center gap-1 bg-slate-900/80 border border-sat-border rounded-lg px-2 py-1">
+          <span class="text-[10px] font-medium text-slate-400">Profil:</span>
+          <select id="profileSelect" class="bg-slate-950 border border-slate-700 text-xs text-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-sat-orange cursor-pointer max-w-[130px]"></select>
+          <button id="saveProfileBtn" type="button" title="Uložit aktuální stav jako nový profil" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition">+ Nový</button>
+          <button id="deleteProfileBtn" type="button" title="Smazat vybraný profil" class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/35 transition">Smazat</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Statistický řádek + legenda -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mt-2 pt-1.5 border-t border-slate-800/80 text-[11px]">
+      <div class="flex items-center gap-3 flex-wrap">
+        <span class="text-slate-400">Zobrazeno: <strong id="statVisible" class="text-slate-100 font-mono">0</strong> uzlů</span>
+        <span class="text-slate-400">Nedostatky: <strong id="statDeficits" class="text-red-400 font-mono">0</strong></span>
+        <span class="text-slate-400">Přebytky: <strong id="statSurplus" class="text-emerald-400 font-mono">0</strong></span>
+        <span class="hidden md:inline text-slate-500">|</span>
+        <span class="hidden md:inline text-slate-500">Tip: Tažením myší posouvej plátno • Klikni na krabičku pro detail a úpravu</span>
+      </div>
+      <div class="flex items-center gap-3 flex-wrap">
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-red-500"></span>Akutní (&le;-100)</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-orange-500"></span>Deficit (&lt;0)</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-500"></span>Rovnováha (0)</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>Přebytek (&gt;0)</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- HLAVNÍ PRACOVNÍ PLOCHA -->
+  <div class="relative flex-1 flex overflow-hidden">
+
+    <!-- INTERAKTIVNÍ PLÁTNO -->
+    <div id="viewport" class="flex-1">
+      <div id="world">
+        <!-- Popisky sloupců -->
+        <div id="column-headers"></div>
+        <!-- SVG vrstva pro Bézierovy spojnice -->
+        <svg id="edges-layer">
+          <defs>
+            <marker id="arrow-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#475569"/>
+            </marker>
+            <marker id="arrow-active" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#fa9549"/>
+            </marker>
+            <marker id="arrow-acute" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#ef4444"/>
+            </marker>
+            <marker id="arrow-surplus" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#22c55e"/>
+            </marker>
+          </defs>
+          <g id="edges-group"></g>
+        </svg>
+        <!-- Vrstva uzlů -->
+        <div id="nodes-layer"></div>
+      </div>
+
+      <!-- Plovoucí ovládání zoomu vlevo dole -->
+      <div class="absolute bottom-4 left-4 z-30 flex items-center gap-1 bg-sat-panel/90 border border-sat-border rounded-xl p-1.5 shadow-xl backdrop-blur-md">
+        <button id="zoomOutBtn" title="Oddálit" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition text-base font-bold">−</button>
+        <span id="zoomLabel" class="font-mono text-xs text-slate-300 w-12 text-center select-none">100%</span>
+        <button id="zoomInBtn" title="Přiblížit" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition text-base font-bold">+</button>
+        <div class="w-px h-5 bg-slate-700 mx-0.5"></div>
+        <button id="resetViewBtn" title="Vycentrovat / Resetovat pohled" class="px-2.5 h-8 rounded-lg hover:bg-slate-800 text-xs font-medium text-slate-300 hover:text-sat-orange transition whitespace-nowrap">
+          Vycentrovat
+        </button>
+        <button id="resetPositionsBtn" title="Resetovat všechny uzly na výchozí polohu" class="px-2.5 h-8 rounded-lg hover:bg-slate-800 text-xs font-medium text-amber-300 hover:text-amber-200 transition whitespace-nowrap">
+          Reset polohy
+        </button>
+        <div class="w-px h-5 bg-slate-700 mx-0.5"></div>
+        <button id="undoBtn" title="Vrátit zpět (Ctrl+Z)" disabled class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a5 5 0 015 5v2M3 10l4-4m-4 4l4 4"/>
+          </svg>
+        </button>
+        <button id="redoBtn" title="Vpřed / Vrátit vrácení (Ctrl+Y)" disabled class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 10H11a5 5 0 00-5 5v2m15-7l-4-4m4 4l-4 4"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Toast notifikace -->
+      <div id="toast" class="hidden fixed bottom-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-sat-orange/60 text-slate-100 text-xs font-medium px-4 py-2 rounded-lg shadow-2xl backdrop-blur-md"></div>
+
+      <!-- Modální okno pro nový profil -->
+      <div id="newProfileModal" class="hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-sat-panel border border-sat-border rounded-xl shadow-2xl w-full max-w-sm p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white">Nový profil</h3>
+            <button id="cancelNewProfileBtn" type="button" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+          </div>
+          <div>
+            <label for="newProfileNameInput" class="block text-[11px] text-slate-400 mb-1">Název profilu</label>
+            <input id="newProfileNameInput" type="text" placeholder="Např. Moje továrna Tier 5" class="w-full bg-slate-950 border border-slate-700 focus:border-sat-orange rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none">
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button id="confirmNewProfileBtn" type="button" class="bg-sat-orange hover:bg-orange-400 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg transition">Vytvořit</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modální okno pro synchronizaci z Google Tabulky -->
+      <div id="syncSheetModal" class="hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-sat-panel border border-sat-border rounded-xl shadow-2xl w-full max-w-md p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white">Synchronizace z Google Tabulky</h3>
+            <button id="cancelSyncSheetBtn" type="button" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+          </div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            V Google Tabulce zvol <strong class="text-slate-200">Soubor → Sdílet → Publikovat na webu</strong>, vyber list <strong class="text-slate-200">Všechny položky (Data)</strong> a formát <strong class="text-slate-200">CSV</strong>. Vygenerovaný odkaz vlož sem:
+          </p>
+          <div>
+            <label for="sheetCsvUrlInput" class="block text-[11px] text-slate-400 mb-1">URL publikovaného CSV</label>
+            <input id="sheetCsvUrlInput" type="url" placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv" class="w-full bg-slate-950 border border-slate-700 focus:border-sat-orange rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none">
+          </div>
+          <label class="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+            <input id="autoSyncCheckbox" type="checkbox" class="rounded accent-orange-500">
+            <span>Automaticky synchronizovat při každém otevření stránky</span>
+          </label>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button id="runSyncSheetBtn" type="button" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg transition">Uložit a synchronizovat</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PRAVÝ INSPEKTOR VYBRANÉHO UZLU -->
+    <aside id="inspector" class="hidden fixed md:static right-0 top-0 bottom-0 z-40 w-80 bg-sat-panel/95 border-l border-sat-border flex flex-col backdrop-blur-md shadow-2xl transition-transform translate-x-full md:translate-x-0">
+      <div class="p-4 border-b border-sat-border flex items-start justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <span id="inspTierBadge" class="inline-block text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sat-orange/15 text-sat-orange border border-sat-orange/30 mb-1">Tier —</span>
+          <h2 id="inspTitle" class="text-sm font-bold text-white truncate">—</h2>
+        </div>
+        <button id="closeInspectorBtn" type="button" title="Zavřít inspektor" class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition text-lg leading-none shrink-0">&times;</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+        <!-- Info karty -->
+        <div class="grid grid-cols-2 gap-2">
+          <div class="bg-slate-900/70 border border-sat-border rounded-lg p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Stroj</div>
+            <div id="inspMachine" class="text-xs font-semibold text-slate-100 mt-0.5">—</div>
+          </div>
+          <div class="bg-slate-900/70 border border-sat-border rounded-lg p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Základní strom</div>
+            <div id="inspTree" class="text-xs font-semibold text-slate-100 mt-0.5">—</div>
+          </div>
+        </div>
+
+        <!-- Editace Výroby a Odběru -->
+        <div class="bg-slate-900/60 border border-sat-border rounded-lg p-3 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold text-slate-200 uppercase tracking-wider">Živá bilance (/min)</h3>
+            <span id="inspStatusBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full">—</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="inspProdInput" class="block text-[11px] text-slate-400 mb-1">Výroba (/min)</label>
+              <input id="inspProdInput" type="number" step="0.5" class="w-full bg-slate-950 border border-slate-700 focus:border-sat-orange rounded-lg px-2.5 py-1.5 font-mono text-xs text-emerald-300 focus:outline-none">
+            </div>
+            <div>
+              <label for="inspConsInput" class="block text-[11px] text-slate-400 mb-1">Odběr (/min)</label>
+              <input id="inspConsInput" type="number" step="0.5" class="w-full bg-slate-950 border border-slate-700 focus:border-sat-orange rounded-lg px-2.5 py-1.5 font-mono text-xs text-orange-300 focus:outline-none">
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+            <span class="text-xs text-slate-400">Bilance (Výroba − Odběr)</span>
+            <span id="inspBalanceVal" class="font-mono text-sm font-bold">0</span>
+          </div>
+
+          <button id="inspSaveBtn" class="w-full bg-sat-orange hover:bg-orange-400 text-slate-950 font-semibold text-xs py-2 rounded-lg transition shadow-md shadow-orange-500/15">
+            Uložit a přepočítat graf
+          </button>
+        </div>
+
+        <!-- Vstupy (recept) -->
+        <div>
+          <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Vstupy (Použité suroviny)</h3>
+          <div id="inspInputsList" class="space-y-1.5 text-xs"></div>
+        </div>
+
+        <!-- Výstupy (kam pokračuje) -->
+        <div>
+          <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Výstupy (Používá se v)</h3>
+          <div id="inspOutputsList" class="space-y-1.5 text-xs"></div>
+        </div>
+
+        <!-- Standardní rychlost stroje -->
+        <div class="bg-slate-900/40 border border-slate-800 rounded-lg p-2.5 text-[11px] text-slate-400">
+          Standardní rychlost receptu: <strong id="inspStdRate" class="font-mono text-slate-200">—</strong>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. VÝCHOZÍ DATA (SATISFACTORY STROMY, STROJE, TIERY 1–9, BILANCE)
+    // =========================================================================
+    const INITIAL_NODES = [
+      // Sloupec 0: Základní suroviny (Ore / Crude / SAM)
+      { id: 'iron-ore', name: 'Iron Ore', tree: 'Iron Ore', tier: 1, machine: 'Miner Mk.2', rate: '120/min', prod: 480, cons: 480, col: 0, row: 0 },
+      { id: 'copper-ore', name: 'Copper Ore', tree: 'Copper Ore', tier: 1, machine: 'Miner Mk.2', rate: '120/min', prod: 240, cons: 240, col: 0, row: 1.5 },
+      { id: 'limestone', name: 'Limestone', tree: 'Limestone', tier: 1, machine: 'Miner Mk.2', rate: '120/min', prod: 240, cons: 180, col: 0, row: 3.0 },
+      { id: 'coal', name: 'Coal', tree: 'Coal/Steel', tier: 3, machine: 'Miner Mk.2', rate: '120/min', prod: 360, cons: 360, col: 0, row: 4.1 },
+      { id: 'caterium-ore', name: 'Caterium Ore', tree: 'Caterium', tier: 2, machine: 'Miner Mk.2', rate: '120/min', prod: 180, cons: 180, col: 0, row: 5.4 },
+      { id: 'crude-oil', name: 'Crude Oil', tree: 'Crude Oil', tier: 5, machine: 'Oil Extractor', rate: '120/min', prod: 300, cons: 300, col: 0, row: 6.7 },
+      { id: 'water', name: 'Water', tree: 'Water', tier: 3, machine: 'Water Extractor', rate: '120/min', prod: 600, cons: 480, col: 0, row: 7.7 },
+      { id: 'raw-quartz', name: 'Raw Quartz', tree: 'Raw Quartz', tier: 3, machine: 'Miner Mk.2', rate: '120/min', prod: 120, cons: 90, col: 0, row: 8.7 },
+      { id: 'sulfur', name: 'Sulfur', tree: 'Sulfur', tier: 3, machine: 'Miner Mk.2', rate: '120/min', prod: 120, cons: 60, col: 0, row: 9.7 },
+      { id: 'bauxite', name: 'Bauxite', tree: 'Bauxite', tier: 7, machine: 'Miner Mk.2', rate: '120/min', prod: 240, cons: 240, col: 0, row: 10.7 },
+      { id: 'nitrogen-gas', name: 'Nitrogen Gas', tree: 'Nitrogen Gas', tier: 8, machine: 'Resource Well', rate: '60/min', prod: 180, cons: 120, col: 0, row: 11.7 },
+      { id: 'uranium', name: 'Uranium', tree: 'Uranium', tier: 8, machine: 'Miner Mk.2', rate: '60/min', prod: 60, cons: 60, col: 0, row: 12.7 },
+      { id: 'sam', name: 'SAM', tree: 'SAM', tier: 9, machine: 'Miner Mk.2', rate: '60/min', prod: 120, cons: 120, col: 0, row: 13.7 },
+
+      // Sloupec 1: Ingoty / Základní zpracování
+      { id: 'iron-ingot', name: 'Iron Ingot', tree: 'Iron Ore', tier: 1, machine: 'Smelter', rate: '30/min', prod: 480, cons: 480, col: 1, row: 0 },
+      { id: 'copper-ingot', name: 'Copper Ingot', tree: 'Copper Ore', tier: 1, machine: 'Smelter', rate: '30/min', prod: 240, cons: 240, col: 1, row: 1.5 },
+      { id: 'concrete', name: 'Concrete', tree: 'Limestone', tier: 1, machine: 'Constructor', rate: '15/min', prod: 180, cons: 120, col: 1, row: 3.0 },
+      { id: 'steel-ingot', name: 'Steel Ingot', tree: 'Coal/Steel', tier: 3, machine: 'Foundry', rate: '45/min', prod: 270, cons: 300, col: 1, row: 4.1 },
+      { id: 'caterium-ingot', name: 'Caterium Ingot', tree: 'Caterium', tier: 2, machine: 'Smelter', rate: '15/min', prod: 60, cons: 60, col: 1, row: 5.4 },
+      { id: 'plastic', name: 'Plastic', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '20/min', prod: 120, cons: 100, col: 1, row: 6.3 },
+      { id: 'rubber', name: 'Rubber', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '20/min', prod: 80, cons: 80, col: 1, row: 7.2 },
+      { id: 'heavy-oil-residue', name: 'Heavy Oil Residue', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '20/min', prod: 40, cons: 90, col: 1, row: 8.1 },
+      { id: 'polymer-resin', name: 'Polymer Resin', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '60/min', prod: 60, cons: 60, col: 1, row: 9.0 },
+      { id: 'silica', name: 'Silica', tree: 'Raw Quartz', tier: 3, machine: 'Constructor', rate: '37.5/min', prod: 90, cons: 60, col: 1, row: 9.9 },
+      { id: 'quartz-crystal', name: 'Quartz Crystal', tree: 'Raw Quartz', tier: 3, machine: 'Constructor', rate: '22.5/min', prod: 67.5, cons: 18, col: 1, row: 10.8 },
+      { id: 'alumina-solution', name: 'Alumina Solution', tree: 'Bauxite', tier: 7, machine: 'Refinery', rate: '120/min', prod: 240, cons: 240, col: 1, row: 11.7 },
+      { id: 'nitric-acid', name: 'Nitric Acid', tree: 'Nitrogen Gas', tier: 8, machine: 'Blender', rate: '30/min', prod: 60, cons: 60, col: 1, row: 12.7 },
+      { id: 'reanimated-sam', name: 'Reanimated SAM', tree: 'SAM', tier: 9, machine: 'Constructor', rate: '30/min', prod: 30, cons: 30, col: 1, row: 13.7 },
+
+      // Sloupec 2: Základní komponenty
+      { id: 'iron-plate', name: 'Iron Plate', tree: 'Iron Ore', tier: 1, machine: 'Constructor', rate: '20/min', prod: 160, cons: 140, col: 2, row: 0 },
+      { id: 'iron-rod', name: 'Iron Rod', tree: 'Iron Ore', tier: 1, machine: 'Constructor', rate: '15/min', prod: 180, cons: 180, col: 2, row: 0.9 },
+      { id: 'wire', name: 'Wire', tree: 'Copper Ore', tier: 1, machine: 'Constructor', rate: '30/min', prod: 210, cons: 385, col: 2, row: 1.8 },
+      { id: 'copper-sheet', name: 'Copper Sheet', tree: 'Copper Ore', tier: 2, machine: 'Constructor', rate: '10/min', prod: 30, cons: 60, col: 2, row: 2.7 },
+      { id: 'steel-beam', name: 'Steel Beam', tree: 'Coal/Steel', tier: 3, machine: 'Constructor', rate: '15/min', prod: 42, cons: 60, col: 2, row: 3.6 },
+      { id: 'steel-pipe', name: 'Steel Pipe', tree: 'Coal/Steel', tier: 3, machine: 'Constructor', rate: '20/min', prod: 80, cons: 200, col: 2, row: 4.5 },
+      { id: 'quickwire', name: 'Quickwire', tree: 'Caterium', tier: 2, machine: 'Constructor', rate: '60/min', prod: 300, cons: 240, col: 2, row: 5.4 },
+      { id: 'empty-canister', name: 'Empty Canister', tree: 'Crude Oil', tier: 5, machine: 'Constructor', rate: '60/min', prod: 60, cons: 60, col: 2, row: 6.3 },
+      { id: 'fuel', name: 'Fuel', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '40/min', prod: 120, cons: 80, col: 2, row: 7.2 },
+      { id: 'packaged-water', name: 'Packaged Water', tree: 'Water', tier: 5, machine: 'Packager', rate: '60/min', prod: 60, cons: 60, col: 2, row: 8.1 },
+      { id: 'petroleum-coke', name: 'Petroleum Coke', tree: 'Crude Oil', tier: 5, machine: 'Refinery', rate: '120/min', prod: 120, cons: 120, col: 2, row: 9.0 },
+      { id: 'black-powder', name: 'Black Powder', tree: 'Sulfur', tier: 3, machine: 'Assembler', rate: '30/min', prod: 60, cons: 30, col: 2, row: 9.9 },
+      { id: 'aluminum-scrap', name: 'Aluminum Scrap', tree: 'Bauxite', tier: 7, machine: 'Refinery', rate: '360/min', prod: 360, cons: 360, col: 2, row: 10.8 },
+      { id: 'packaged-nitrogen-gas', name: 'Packaged Nitrogen Gas', tree: 'Nitrogen Gas', tier: 8, machine: 'Packager', rate: '60/min', prod: 60, cons: 0, col: 2, row: 11.7 },
+      { id: 'sulfuric-acid', name: 'Sulfuric Acid', tree: 'Sulfur', tier: 8, machine: 'Refinery', rate: '50/min', prod: 50, cons: 50, col: 2, row: 12.7 },
+      { id: 'ficsite-ingot', name: 'Ficsite Ingot', tree: 'SAM', tier: 9, machine: 'Converter', rate: '30/min', prod: 15, cons: 30, col: 2, row: 13.7 },
+
+      // Sloupec 3: Mezivýrobky a balená paliva
+      { id: 'screws', name: 'Screws', tree: 'Iron Ore', tier: 1, machine: 'Constructor', rate: '40/min', prod: 160, cons: 600, col: 3, row: 0.3 },
+      { id: 'cable', name: 'Cable', tree: 'Copper Ore', tier: 1, machine: 'Constructor', rate: '30/min', prod: 98, cons: 200, col: 3, row: 1.4 },
+      { id: 'encased-beam', name: 'Encased Industrial Beam', tree: 'Coal/Steel', tier: 4, machine: 'Assembler', rate: '6/min', prod: 18, cons: 18, col: 3, row: 2.7 },
+      { id: 'stator', name: 'Stator', tree: 'Copper Ore', tier: 4, machine: 'Assembler', rate: '5/min', prod: 15, cons: 15, col: 3, row: 3.9 },
+      { id: 'ai-limiter', name: 'AI Limiter', tree: 'Caterium', tier: 4, machine: 'Assembler', rate: '5/min', prod: 10, cons: 5, col: 3, row: 5.0 },
+      { id: 'packaged-fuel', name: 'Packaged Fuel', tree: 'Crude Oil', tier: 5, machine: 'Packager', rate: '40/min', prod: 40, cons: 20, col: 3, row: 6.1 },
+      { id: 'turbofuel', name: 'Turbofuel', tree: 'Crude Oil', tier: 6, machine: 'Refinery', rate: '18.75/min', prod: 37.5, cons: 30, col: 3, row: 7.0 },
+      { id: 'packaged-turbofuel', name: 'Packaged Turbofuel', tree: 'Crude Oil', tier: 6, machine: 'Packager', rate: '20/min', prod: 20, cons: 0, col: 3, row: 7.9 },
+      { id: 'circuit-board', name: 'Circuit Board', tree: 'Crude Oil', tier: 5, machine: 'Assembler', rate: '7.5/min', prod: 30, cons: 25, col: 3, row: 8.8 },
+      { id: 'crystal-oscillator', name: 'Crystal Oscillator', tree: 'Raw Quartz', tier: 4, machine: 'Manufacturer', rate: '1/min', prod: 4, cons: 2, col: 3, row: 9.7 },
+      { id: 'nobelisk', name: 'Nobelisk', tree: 'Sulfur', tier: 4, machine: 'Assembler', rate: '10/min', prod: 20, cons: 10, col: 3, row: 10.6 },
+      { id: 'aluminum-ingot', name: 'Aluminum Ingot', tree: 'Bauxite', tier: 7, machine: 'Foundry', rate: '60/min', prod: 120, cons: 120, col: 3, row: 11.5 },
+      { id: 'encased-uranium-cell', name: 'Encased Uranium Cell', tree: 'Uranium', tier: 8, machine: 'Blender', rate: '25/min', prod: 25, cons: 20, col: 3, row: 12.6 },
+      { id: 'ficsite-trigon', name: 'Ficsite Trigon', tree: 'SAM', tier: 9, machine: 'Constructor', rate: '30/min', prod: 10, cons: 20, col: 3, row: 13.7 },
+
+      // Sloupec 4: Složité díly
+      { id: 'reinforced-iron-plate', name: 'Reinforced Iron Plate', tree: 'Iron Ore', tier: 1, machine: 'Assembler', rate: '5/min', prod: 30, cons: 30, col: 4, row: 0.4 },
+      { id: 'rotor', name: 'Rotor', tree: 'Iron Ore', tier: 2, machine: 'Assembler', rate: '4/min', prod: 16, cons: 20, col: 4, row: 1.6 },
+      { id: 'motor', name: 'Motor', tree: 'Copper Ore', tier: 4, machine: 'Assembler', rate: '5/min', prod: 10, cons: 5, col: 4, row: 3.1 },
+      { id: 'electromagnetic-control-rod', name: 'Electromagnetic Control Rod', tree: 'Copper Ore', tier: 8, machine: 'Assembler', rate: '4/min', prod: 4, cons: 2, col: 4, row: 4.3 },
+      { id: 'high-speed-connector', name: 'High-Speed Connector', tree: 'Caterium', tier: 6, machine: 'Manufacturer', rate: '3.75/min', prod: 7.5, cons: 3.75, col: 4, row: 5.5 },
+      { id: 'alclad-aluminum-sheet', name: 'Alclad Aluminum Sheet', tree: 'Bauxite', tier: 7, machine: 'Assembler', rate: '30/min', prod: 60, cons: 45, col: 4, row: 7.0 },
+      { id: 'aluminum-casing', name: 'Aluminum Casing', tree: 'Bauxite', tier: 7, machine: 'Constructor', rate: '60/min', prod: 60, cons: 60, col: 4, row: 8.2 },
+      { id: 'empty-fluid-tank', name: 'Empty Fluid Tank', tree: 'Bauxite', tier: 8, machine: 'Constructor', rate: '60/min', prod: 60, cons: 60, col: 4, row: 9.4 },
+      { id: 'smokeless-powder', name: 'Smokeless Powder', tree: 'Sulfur', tier: 6, machine: 'Refinery', rate: '20/min', prod: 20, cons: 0, col: 4, row: 10.6 },
+      { id: 'diamonds', name: 'Diamonds', tree: 'Coal/Steel', tier: 9, machine: 'Particle Accelerator', rate: '30/min', prod: 30, cons: 30, col: 4, row: 12.0 },
+
+      // Sloupec 5: Pokročilé díly & Tier 7–9
+      { id: 'modular-frame', name: 'Modular Frame', tree: 'Iron Ore', tier: 2, machine: 'Assembler', rate: '2/min', prod: 12.5, cons: 30, col: 5, row: 0.4 },
+      { id: 'smart-plating', name: 'Smart Plating', tree: 'Iron Ore', tier: 2, machine: 'Assembler', rate: '2/min', prod: 6, cons: 6, col: 5, row: 1.6 },
+      { id: 'heavy-modular-frame', name: 'Heavy Modular Frame', tree: 'Iron Ore', tier: 6, machine: 'Manufacturer', rate: '2/min', prod: 4, cons: 4, col: 5, row: 2.9 },
+      { id: 'computer', name: 'Computer', tree: 'Crude Oil', tier: 6, machine: 'Manufacturer', rate: '2.5/min', prod: 5, cons: 2.5, col: 5, row: 4.3 },
+      { id: 'heat-sink', name: 'Heat Sink', tree: 'Bauxite', tier: 8, machine: 'Assembler', rate: '7.5/min', prod: 15, cons: 7.5, col: 5, row: 5.7 },
+      { id: 'radio-control-unit', name: 'Radio Control Unit', tree: 'Bauxite', tier: 7, machine: 'Manufacturer', rate: '2.5/min', prod: 2.5, cons: 0, col: 5, row: 7.0 },
+      { id: 'cooling-system', name: 'Cooling System', tree: 'Nitrogen Gas', tier: 8, machine: 'Blender', rate: '6/min', prod: 6, cons: 6, col: 5, row: 8.3 },
+      { id: 'battery', name: 'Battery', tree: 'Bauxite', tier: 8, machine: 'Blender', rate: '20/min', prod: 20, cons: 0, col: 5, row: 9.6 },
+      { id: 'uranium-fuel-rod', name: 'Uranium Fuel Rod', tree: 'Uranium', tier: 8, machine: 'Manufacturer', rate: '0.4/min', prod: 0.4, cons: 0.4, col: 5, row: 10.9 },
+      { id: 'time-crystal', name: 'Time Crystal', tree: 'SAM', tier: 9, machine: 'Converter', rate: '6/min', prod: 6, cons: 12, col: 5, row: 12.2 },
+
+      // Sloupec 6: Finální díly a Quantum (Tier 8–9)
+      { id: 'fused-modular-frame', name: 'Fused Modular Frame', tree: 'Nitrogen Gas', tier: 8, machine: 'Blender', rate: '1.5/min', prod: 1.5, cons: 1.5, col: 6, row: 2.9 },
+      { id: 'supercomputer', name: 'Supercomputer', tree: 'Caterium', tier: 7, machine: 'Manufacturer', rate: '1.875/min', prod: 1.875, cons: 0, col: 6, row: 4.6 },
+      { id: 'turbo-motor', name: 'Turbo Motor', tree: 'Bauxite', tier: 8, machine: 'Manufacturer', rate: '1.875/min', prod: 1.875, cons: 0, col: 6, row: 6.4 },
+      { id: 'pressure-conversion-cube', name: 'Pressure Conversion Cube', tree: 'Nitrogen Gas', tier: 8, machine: 'Assembler', rate: '1/min', prod: 1, cons: 1, col: 6, row: 8.2 },
+      { id: 'nuclear-pasta', name: 'Nuclear Pasta', tree: 'Copper Ore', tier: 8, machine: 'Particle Accelerator', rate: '0.5/min', prod: 0.5, cons: 0, col: 6, row: 10.0 },
+      { id: 'superposition-oscillator', name: 'Superposition Oscillator', tree: 'SAM', tier: 9, machine: 'Quantum Encoder', rate: '5/min', prod: 5, cons: 5, col: 6, row: 12.0 },
+    ];
+
+    const EDGES = [
+      // Iron
+      { from: 'iron-ore', to: 'iron-ingot', rate: '30/min' },
+      { from: 'iron-ore', to: 'steel-ingot', rate: '45/min' },
+      { from: 'iron-ingot', to: 'iron-plate', rate: '30/min' },
+      { from: 'iron-ingot', to: 'iron-rod', rate: '15/min' },
+      { from: 'iron-rod', to: 'screws', rate: '10/min' },
+      { from: 'iron-plate', to: 'reinforced-iron-plate', rate: '30/min' },
+      { from: 'screws', to: 'reinforced-iron-plate', rate: '60/min' },
+      { from: 'iron-rod', to: 'rotor', rate: '20/min' },
+      { from: 'screws', to: 'rotor', rate: '100/min' },
+      { from: 'reinforced-iron-plate', to: 'modular-frame', rate: '3/min' },
+      { from: 'iron-rod', to: 'modular-frame', rate: '12/min' },
+      { from: 'reinforced-iron-plate', to: 'smart-plating', rate: '2/min' },
+      { from: 'rotor', to: 'smart-plating', rate: '2/min' },
+
+      // Copper
+      { from: 'copper-ore', to: 'copper-ingot', rate: '30/min' },
+      { from: 'copper-ingot', to: 'wire', rate: '15/min' },
+      { from: 'copper-ingot', to: 'copper-sheet', rate: '20/min' },
+      { from: 'wire', to: 'cable', rate: '60/min' },
+      { from: 'wire', to: 'stator', rate: '40/min' },
+      { from: 'copper-sheet', to: 'ai-limiter', rate: '25/min' },
+      { from: 'copper-sheet', to: 'circuit-board', rate: '15/min' },
+      { from: 'cable', to: 'high-speed-connector', rate: '37.5/min' },
+      { from: 'cable', to: 'crystal-oscillator', rate: '14/min' },
+      { from: 'cable', to: 'computer', rate: '22.5/min' },
+
+      // Limestone & Coal/Steel
+      { from: 'limestone', to: 'concrete', rate: '45/min' },
+      { from: 'coal', to: 'steel-ingot', rate: '45/min' },
+      { from: 'coal', to: 'black-powder', rate: '15/min' },
+      { from: 'steel-ingot', to: 'steel-beam', rate: '60/min' },
+      { from: 'steel-ingot', to: 'steel-pipe', rate: '30/min' },
+      { from: 'steel-beam', to: 'encased-beam', rate: '24/min' },
+      { from: 'concrete', to: 'encased-beam', rate: '30/min' },
+      { from: 'steel-pipe', to: 'stator', rate: '15/min' },
+      { from: 'steel-pipe', to: 'nobelisk', rate: '20/min' },
+      { from: 'steel-pipe', to: 'heavy-modular-frame', rate: '30/min' },
+      { from: 'encased-beam', to: 'heavy-modular-frame', rate: '10/min' },
+      { from: 'modular-frame', to: 'heavy-modular-frame', rate: '10/min' },
+      { from: 'screws', to: 'heavy-modular-frame', rate: '200/min' },
+      { from: 'stator', to: 'motor', rate: '10/min' },
+      { from: 'rotor', to: 'motor', rate: '10/min' },
+
+      // Caterium
+      { from: 'caterium-ore', to: 'caterium-ingot', rate: '45/min' },
+      { from: 'caterium-ingot', to: 'quickwire', rate: '12/min' },
+      { from: 'quickwire', to: 'ai-limiter', rate: '100/min' },
+      { from: 'quickwire', to: 'high-speed-connector', rate: '210/min' },
+
+      // Crude Oil
+      { from: 'crude-oil', to: 'plastic', rate: '30/min' },
+      { from: 'crude-oil', to: 'rubber', rate: '30/min' },
+      { from: 'crude-oil', to: 'heavy-oil-residue', rate: '30/min' },
+      { from: 'heavy-oil-residue', to: 'fuel', rate: '60/min' },
+      { from: 'plastic', to: 'circuit-board', rate: '30/min' },
+      { from: 'plastic', to: 'computer', rate: '45/min' },
+      { from: 'circuit-board', to: 'computer', rate: '25/min' },
+      { from: 'circuit-board', to: 'high-speed-connector', rate: '3.75/min' },
+      { from: 'screws', to: 'computer', rate: '130/min' },
+
+      // Raw Quartz & Sulfur
+      { from: 'raw-quartz', to: 'silica', rate: '22.5/min' },
+      { from: 'raw-quartz', to: 'quartz-crystal', rate: '37.5/min' },
+      { from: 'raw-quartz', to: 'crystal-oscillator', rate: '18/min' },
+      { from: 'reinforced-iron-plate', to: 'crystal-oscillator', rate: '2.5/min' },
+      { from: 'sulfur', to: 'black-powder', rate: '15/min' },
+      { from: 'sulfur', to: 'sulfuric-acid', rate: '50/min' },
+      { from: 'sulfur', to: 'turbofuel', rate: '15/min' },
+      { from: 'black-powder', to: 'nobelisk', rate: '20/min' },
+      { from: 'black-powder', to: 'smokeless-powder', rate: '20/min' },
+      { from: 'heavy-oil-residue', to: 'smokeless-powder', rate: '10/min' },
+
+      // Water, Packaged Fuel & Turbofuel
+      { from: 'water', to: 'packaged-water', rate: '60/min' },
+      { from: 'water', to: 'alumina-solution', rate: '180/min' },
+      { from: 'water', to: 'sulfuric-acid', rate: '50/min' },
+      { from: 'water', to: 'nitric-acid', rate: '30/min' },
+      { from: 'water', to: 'cooling-system', rate: '30/min' },
+      { from: 'plastic', to: 'empty-canister', rate: '30/min' },
+      { from: 'empty-canister', to: 'packaged-water', rate: '60/min' },
+      { from: 'empty-canister', to: 'packaged-fuel', rate: '40/min' },
+      { from: 'empty-canister', to: 'packaged-turbofuel', rate: '20/min' },
+      { from: 'fuel', to: 'packaged-fuel', rate: '40/min' },
+      { from: 'fuel', to: 'turbofuel', rate: '22.5/min' },
+      { from: 'turbofuel', to: 'packaged-turbofuel', rate: '20/min' },
+      { from: 'heavy-oil-residue', to: 'petroleum-coke', rate: '40/min' },
+      { from: 'crude-oil', to: 'polymer-resin', rate: '60/min' },
+
+      // Bauxite / Aluminum
+      { from: 'bauxite', to: 'alumina-solution', rate: '120/min' },
+      { from: 'alumina-solution', to: 'aluminum-scrap', rate: '240/min' },
+      { from: 'coal', to: 'aluminum-scrap', rate: '120/min' },
+      { from: 'aluminum-scrap', to: 'aluminum-ingot', rate: '90/min' },
+      { from: 'silica', to: 'aluminum-ingot', rate: '75/min' },
+      { from: 'aluminum-ingot', to: 'alclad-aluminum-sheet', rate: '30/min' },
+      { from: 'copper-ingot', to: 'alclad-aluminum-sheet', rate: '10/min' },
+      { from: 'aluminum-ingot', to: 'aluminum-casing', rate: '90/min' },
+      { from: 'aluminum-ingot', to: 'empty-fluid-tank', rate: '60/min' },
+      { from: 'alclad-aluminum-sheet', to: 'heat-sink', rate: '37.5/min' },
+      { from: 'copper-sheet', to: 'heat-sink', rate: '22.5/min' },
+      { from: 'aluminum-casing', to: 'radio-control-unit', rate: '40/min' },
+      { from: 'crystal-oscillator', to: 'radio-control-unit', rate: '1.25/min' },
+      { from: 'computer', to: 'radio-control-unit', rate: '2.5/min' },
+      { from: 'sulfuric-acid', to: 'battery', rate: '50/min' },
+      { from: 'alumina-solution', to: 'battery', rate: '40/min' },
+      { from: 'aluminum-casing', to: 'battery', rate: '20/min' },
+
+      // Nitrogen Gas & Tier 8
+      { from: 'nitrogen-gas', to: 'packaged-nitrogen-gas', rate: '240/min' },
+      { from: 'empty-fluid-tank', to: 'packaged-nitrogen-gas', rate: '60/min' },
+      { from: 'nitrogen-gas', to: 'nitric-acid', rate: '120/min' },
+      { from: 'iron-plate', to: 'nitric-acid', rate: '10/min' },
+      { from: 'heat-sink', to: 'cooling-system', rate: '12/min' },
+      { from: 'rubber', to: 'cooling-system', rate: '12/min' },
+      { from: 'nitrogen-gas', to: 'cooling-system', rate: '150/min' },
+      { from: 'heavy-modular-frame', to: 'fused-modular-frame', rate: '1.5/min' },
+      { from: 'aluminum-casing', to: 'fused-modular-frame', rate: '75/min' },
+      { from: 'nitrogen-gas', to: 'fused-modular-frame', rate: '37.5/min' },
+      { from: 'fused-modular-frame', to: 'pressure-conversion-cube', rate: '1/min' },
+      { from: 'radio-control-unit', to: 'pressure-conversion-cube', rate: '2/min' },
+      { from: 'cooling-system', to: 'turbo-motor', rate: '7.5/min' },
+      { from: 'radio-control-unit', to: 'turbo-motor', rate: '3.75/min' },
+      { from: 'motor', to: 'turbo-motor', rate: '7.5/min' },
+      { from: 'rubber', to: 'turbo-motor', rate: '45/min' },
+      { from: 'computer', to: 'supercomputer', rate: '7.5/min' },
+      { from: 'ai-limiter', to: 'supercomputer', rate: '3.75/min' },
+      { from: 'high-speed-connector', to: 'supercomputer', rate: '5.625/min' },
+      { from: 'plastic', to: 'supercomputer', rate: '52.5/min' },
+
+      // Uranium & Nuclear
+      { from: 'uranium', to: 'encased-uranium-cell', rate: '50/min' },
+      { from: 'concrete', to: 'encased-uranium-cell', rate: '15/min' },
+      { from: 'sulfuric-acid', to: 'encased-uranium-cell', rate: '40/min' },
+      { from: 'stator', to: 'electromagnetic-control-rod', rate: '6/min' },
+      { from: 'ai-limiter', to: 'electromagnetic-control-rod', rate: '4/min' },
+      { from: 'encased-uranium-cell', to: 'uranium-fuel-rod', rate: '20/min' },
+      { from: 'encased-beam', to: 'uranium-fuel-rod', rate: '1.2/min' },
+      { from: 'electromagnetic-control-rod', to: 'uranium-fuel-rod', rate: '2/min' },
+      { from: 'pressure-conversion-cube', to: 'nuclear-pasta', rate: '0.5/min' },
+
+      // Tier 9 – SAM / Ficsite / Quantum
+      { from: 'sam', to: 'reanimated-sam', rate: '120/min' },
+      { from: 'reanimated-sam', to: 'ficsite-ingot', rate: '60/min' },
+      { from: 'iron-ingot', to: 'ficsite-ingot', rate: '240/min' },
+      { from: 'ficsite-ingot', to: 'ficsite-trigon', rate: '10/min' },
+      { from: 'coal', to: 'diamonds', rate: '600/min' },
+      { from: 'diamonds', to: 'time-crystal', rate: '12/min' },
+      { from: 'time-crystal', to: 'superposition-oscillator', rate: '15/min' },
+      { from: 'crystal-oscillator', to: 'superposition-oscillator', rate: '5/min' },
+      { from: 'ficsite-trigon', to: 'superposition-oscillator', rate: '10/min' },
+    ];
+
+    const COLUMN_TITLES = [
+      '0. Základní suroviny',
+      '1. Ingoty a zpracování',
+      '2. Základní komponenty',
+      '3. Mezivýrobky a balení',
+      '4. Složité díly',
+      '5. Pokročilé (T5–T9)',
+      '6. Finální a Quantum'
+    ];
+
+    // Základní (100%) rozestupy a výchozí Master škála 130 %
+    const BASE_COL_WIDTH = 370;
+    const BASE_ROW_HEIGHT = 162;
+    let spacingScale = 130; // v procentech (50 % – 250 %)
+    let colWidth = Math.round(BASE_COL_WIDTH * (spacingScale / 100));
+    let rowHeight = Math.round(BASE_ROW_HEIGHT * (spacingScale / 100));
+    const NODE_WIDTH = 224;
+    const NODE_HEIGHT = 108;
+
+    const SPACING_PRESETS = {
+      compact: { x: 310, y: 132, scale: 85 },
+      normal: { x: 370, y: 162, scale: 100 },
+      spacious: { x: 481, y: 211, scale: 130 },
+      extra: { x: 630, y: 275, scale: 170 }
+    };
+
+    // Stav aplikace
+    const STORAGE_KEY = 'satisfactory_mapa_state_v1';
+    const PROFILES_KEY = 'satisfactory_mapa_profiles_v1';
+    const ACTIVE_PROFILE_KEY = 'satisfactory_mapa_active_profile_v1';
+    const DEFAULT_PROFILE_NAME = 'Výchozí';
+    let activeProfileName = DEFAULT_PROFILE_NAME;
+    let profiles = {};
+    let nodesLocked = false;
+
+    const viewport = document.getElementById('viewport');
+    const world = document.getElementById('world');
+    const nodesLayer = document.getElementById('nodes-layer');
+    const edgesGroup = document.getElementById('edges-group');
+    const columnHeaders = document.getElementById('column-headers');
+    const inspector = document.getElementById('inspector');
+    const zoomLabel = document.getElementById('zoomLabel');
+
+    let nodes = INITIAL_NODES.map(n => ({
+      ...n,
+      x: Math.round(60 + n.col * colWidth),
+      y: Math.round(75 + n.row * rowHeight),
+      locked: false
+    }));
+    let view = { x: 24, y: 20, scale: 0.62 };
+    let filters = { tier: 9, tree: 'all', status: 'all', search: '' };
+    let hoveredNodeId = null;
+    let selectedNodeId = null;
+    let isPanning = false;
+    let panStart = { x: 0, y: 0 };
+    let draggingNode = null;
+    let dragMoved = false;
+    let dragOffset = { x: 0, y: 0 };
+
+    // Historie pro Zpět (Undo) a Vpřed (Redo)
+    let undoStack = [];
+    let redoStack = [];
+    const MAX_HISTORY = 50;
+
+    function updateHistoryButtons() {
+      const undoBtn = document.getElementById('undoBtn');
+      const redoBtn = document.getElementById('redoBtn');
+      if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+      if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+    }
+
+    function pushHistory(snapshot) {
+      undoStack.push(JSON.parse(JSON.stringify(snapshot || getCurrentSnapshot())));
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      redoStack = [];
+      updateHistoryButtons();
+    }
+
+    function clearHistory() {
+      undoStack = [];
+      redoStack = [];
+      updateHistoryButtons();
+    }
+
+    function performUndo() {
+      if (undoStack.length === 0) return;
+      redoStack.push(JSON.parse(JSON.stringify(getCurrentSnapshot())));
+      const prev = undoStack.pop();
+      applySnapshot(prev);
+      updateHistoryButtons();
+      saveState();
+      refreshAllUI();
+      if (selectedNodeId) openInspector(selectedNodeId);
+      showToast('Vráceno zpět.');
+    }
+
+    function performRedo() {
+      if (redoStack.length === 0) return;
+      undoStack.push(JSON.parse(JSON.stringify(getCurrentSnapshot())));
+      const next = redoStack.pop();
+      applySnapshot(next);
+      updateHistoryButtons();
+      saveState();
+      refreshAllUI();
+      if (selectedNodeId) openInspector(selectedNodeId);
+      showToast('Úprava znovu provedena.');
+    }
+
+    // Vždy čistý výchozí snapshot generovaný z INITIAL_NODES
+    function createFactoryDefaultSnapshot() {
+      const defScale = 130;
+      const defColW = Math.round(BASE_COL_WIDTH * (defScale / 100));
+      const defRowH = Math.round(BASE_ROW_HEIGHT * (defScale / 100));
+      return {
+        nodesLocked: false,
+        colWidth: defColW,
+        rowHeight: defRowH,
+        spacingScale: defScale,
+        view: { x: 24, y: 20, scale: 0.62 },
+        filters: { tier: 9, tree: 'all', status: 'all', search: '' },
+        nodes: INITIAL_NODES.map(n => ({
+          id: n.id,
+          x: Math.round(60 + n.col * defColW),
+          y: Math.round(75 + n.row * defRowH),
+          prod: n.prod,
+          cons: n.cons,
+          tier: n.tier,
+          locked: false
+        }))
+      };
+    }
+
+    function getBalance(node) {
+      return Math.round(((node.prod || 0) - (node.cons || 0)) * 100) / 100;
+    }
+
+    function getCurrentSnapshot() {
+      return {
+        nodesLocked,
+        colWidth,
+        rowHeight,
+        spacingScale,
+        view: { ...view },
+        filters: { ...filters },
+        nodes: nodes.map(n => ({ id: n.id, x: n.x, y: n.y, prod: n.prod, cons: n.cons, tier: n.tier, locked: !!n.locked }))
+      };
+    }
+
+    function applySnapshot(data) {
+      if (!data) return;
+      if (typeof data.nodesLocked === 'boolean') nodesLocked = data.nodesLocked;
+      if (data.colWidth) colWidth = data.colWidth;
+      if (data.rowHeight) rowHeight = data.rowHeight;
+      if (data.spacingScale) spacingScale = data.spacingScale;
+      if (data.view && typeof data.view.scale === 'number') view = { ...data.view };
+      if (data.filters) filters = { ...filters, ...data.filters };
+      if (Array.isArray(data.nodes)) {
+        const savedMap = new Map(data.nodes.map(sn => [sn.id, sn]));
+        nodes.forEach(n => {
+          const sn = savedMap.get(n.id);
+          if (sn) {
+            if (typeof sn.x === 'number') n.x = sn.x;
+            if (typeof sn.y === 'number') n.y = sn.y;
+            if (typeof sn.prod === 'number') n.prod = sn.prod;
+            if (typeof sn.cons === 'number') n.cons = sn.cons;
+            if (typeof sn.tier === 'number') n.tier = sn.tier;
+            if (typeof sn.locked === 'boolean') n.locked = sn.locked;
+          }
+        });
+      }
+    }
+
+    function syncProfileUI() {
+      const sel = document.getElementById('profileSelect');
+      if (!sel) return;
+      const names = Object.keys(profiles);
+      sel.innerHTML = names.map(name => `<option value="${name}" ${name === activeProfileName ? 'selected' : ''}>${name}</option>`).join('');
+      const delBtn = document.getElementById('deleteProfileBtn');
+      if (delBtn) delBtn.disabled = names.length <= 1 || activeProfileName === DEFAULT_PROFILE_NAME;
+    }
+
+    function saveProfilesToStorage() {
+      try {
+        // Profil "Výchozí" se nikdy neukládá upravený, vždy zůstává originální
+        const toStore = { ...profiles };
+        delete toStore[DEFAULT_PROFILE_NAME];
+        localStorage.setItem(PROFILES_KEY, JSON.stringify(toStore));
+        localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfileName);
+      } catch (err) {
+        console.warn('Nelze uložit profily:', err);
+      }
+    }
+
+    function saveState() {
+      try {
+        if (activeProfileName === DEFAULT_PROFILE_NAME) {
+          // Ve výchozím profilu změny nepřepisujeme do uloženého stavu
+          return;
+        }
+        const snap = getCurrentSnapshot();
+        profiles[activeProfileName] = snap;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
+        saveProfilesToStorage();
+      } catch (err) {
+        console.warn('Nelze uložit stav do localStorage:', err);
+      }
+    }
+
+    function loadState() {
+      try {
+        const rawProfiles = localStorage.getItem(PROFILES_KEY);
+        if (rawProfiles) {
+          profiles = JSON.parse(rawProfiles) || {};
+        }
+        // Profil "Výchozí" se při každém načtení vždy vyresetuje na tovární stav
+        profiles[DEFAULT_PROFILE_NAME] = createFactoryDefaultSnapshot();
+        localStorage.removeItem(STORAGE_KEY);
+
+        const savedActive = localStorage.getItem(ACTIVE_PROFILE_KEY);
+        if (savedActive && savedActive !== DEFAULT_PROFILE_NAME && profiles[savedActive]) {
+          activeProfileName = savedActive;
+        } else {
+          activeProfileName = DEFAULT_PROFILE_NAME;
+        }
+        applySnapshot(profiles[activeProfileName]);
+      } catch (err) {
+        console.warn('Nelze načíst stav z localStorage:', err);
+      }
+    }
+
+    function refreshAllUI() {
+      document.getElementById('tierRange').value = filters.tier;
+      document.getElementById('tierValue').textContent = filters.tier;
+      document.getElementById('treeFilter').value = filters.tree;
+      document.getElementById('statusFilter').value = filters.status;
+      document.getElementById('searchInput').value = filters.search;
+      const scaleInput = document.getElementById('spacingScaleRange');
+      const scaleVal = document.getElementById('spacingScaleValue');
+      const gapXInput = document.getElementById('gapXRange');
+      const gapYInput = document.getElementById('gapYRange');
+      const gapXVal = document.getElementById('gapXValue');
+      const gapYVal = document.getElementById('gapYValue');
+      if (scaleInput) scaleInput.value = Math.min(250, Math.max(50, spacingScale));
+      if (scaleVal) scaleVal.textContent = `${spacingScale} %`;
+      if (gapXInput) gapXInput.value = colWidth;
+      if (gapYInput) gapYInput.value = rowHeight;
+      if (gapXVal) gapXVal.textContent = colWidth;
+      if (gapYVal) gapYVal.textContent = rowHeight;
+      updateLockButtonUI();
+      syncProfileUI();
+      updateHistoryButtons();
+      renderColumnHeaders();
+      updateWorldTransform();
+      renderGraph();
+    }
+
+    function updateLockButtonUI() {
+      const btn = document.getElementById('lockNodesBtn');
+      const label = document.getElementById('lockLabel');
+      const icon = document.getElementById('lockIcon');
+      if (!btn || !label || !icon) return;
+      if (nodesLocked) {
+        btn.className = 'flex items-center gap-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/50 rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition';
+        label.textContent = 'Uzamčeno';
+        icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>';
+      } else {
+        btn.className = 'flex items-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-sat-border rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition';
+        label.textContent = 'Zamknout uzly';
+        icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/>';
+      }
+    }
+
+    function getStatusInfo(balance) {
+      if (balance <= -100) {
+        return { key: 'acute', label: 'Akutní deficit', badgeClass: 'bg-red-500/20 text-red-300 border border-red-500/40', textClass: 'text-red-400' };
+      }
+      if (balance < 0) {
+        return { key: 'deficit', label: 'Nedostatek', badgeClass: 'bg-orange-500/20 text-orange-300 border border-orange-500/40', textClass: 'text-orange-400' };
+      }
+      if (balance === 0) {
+        return { key: 'balanced', label: 'Rovnováha', badgeClass: 'bg-slate-500/20 text-slate-300 border border-slate-500/40', textClass: 'text-slate-300' };
+      }
+      return { key: 'surplus', label: 'Přebytek', badgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40', textClass: 'text-emerald-400' };
+    }
+
+    // Ikony pro základní suroviny / stromy (bez externích závislostí - záloha)
+    const TREE_ICONS = {
+      'Iron Ore': { color: '#94a3b8', bg: 'rgba(148,163,184,0.16)', svg: '<path d="M12 2L4 7v10l8 5 8-5V7l-8-5z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 5 8-5M12 12v10" stroke="currentColor" stroke-width="1.5"/>' },
+      'Copper Ore': { color: '#fb923c', bg: 'rgba(251,146,60,0.16)', svg: '<circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12h7M12 8.5v7" stroke="currentColor" stroke-width="1.6"/>' },
+      'Limestone': { color: '#d6d3d1', bg: 'rgba(214,211,209,0.16)', svg: '<polygon points="6,19 4,11 10,5 18,7 20,15 14,19" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.7"/>' },
+      'Coal/Steel': { color: '#cbd5e1', bg: 'rgba(100,116,139,0.28)', svg: '<rect x="5" y="7" width="14" height="10" rx="2" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8"/><path d="M8 10h8M8 14h8" stroke="currentColor" stroke-width="1.5"/>' },
+      'Caterium': { color: '#facc15', bg: 'rgba(250,204,21,0.16)', svg: '<path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' },
+      'Crude Oil': { color: '#a855f7', bg: 'rgba(168,85,247,0.18)', svg: '<path d="M12 3C12 3 6 10.2 6 14.5a6 6 0 0012 0C18 10.2 12 3 12 3z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.7"/>' },
+      'Water': { color: '#38bdf8', bg: 'rgba(56,189,248,0.16)', svg: '<path d="M12 3C12 3 6 10.2 6 14.5a6 6 0 0012 0C18 10.2 12 3 12 3z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.7"/>' },
+      'Raw Quartz': { color: '#f472b6', bg: 'rgba(244,114,182,0.16)', svg: '<polygon points="12,2 18,9 15,21 9,21 6,9" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.7"/>' },
+      'Sulfur': { color: '#fde047', bg: 'rgba(253,224,71,0.14)', svg: '<circle cx="12" cy="12" r="6.5" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/>' },
+      'Bauxite': { color: '#fca5a5', bg: 'rgba(252,165,165,0.16)', svg: '<polygon points="12,3 20,8 17,19 7,19 4,8" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.7"/>' },
+      'Nitrogen Gas': { color: '#67e8f9', bg: 'rgba(103,232,249,0.16)', svg: '<circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.7"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6"/>' },
+      'Uranium': { color: '#84cc16', bg: 'rgba(132,204,22,0.18)', svg: '<circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 2"/>' },
+      'SAM': { color: '#c084fc', bg: 'rgba(192,132,252,0.2)', svg: '<path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2z" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.5"/>' }
+    };
+
+    // Oficiální herní ikony ze Satisfactory Wiki (wiki.gg)
+    const WIKI_BASE = 'https://satisfactory.wiki.gg/images/';
+    const ITEM_WIKI_ICONS = {
+      'iron-ore': 'Iron_Ore.png',
+      'copper-ore': 'Copper_Ore.png',
+      'limestone': 'Limestone.png',
+      'coal': 'Coal.png',
+      'caterium-ore': 'Caterium_Ore.png',
+      'crude-oil': 'Crude_Oil.png',
+      'water': 'Water.png',
+      'raw-quartz': 'Raw_Quartz.png',
+      'sulfur': 'Sulfur.png',
+      'bauxite': 'Bauxite.png',
+      'nitrogen-gas': 'Nitrogen_Gas.png',
+      'uranium': 'Uranium.png',
+      'sam': 'SAM.png',
+      'iron-ingot': 'Iron_Ingot.png',
+      'copper-ingot': 'Copper_Ingot.png',
+      'concrete': 'Concrete.png',
+      'steel-ingot': 'Steel_Ingot.png',
+      'caterium-ingot': 'Caterium_Ingot.png',
+      'plastic': 'Plastic.png',
+      'rubber': 'Rubber.png',
+      'heavy-oil-residue': 'Heavy_Oil_Residue.png',
+      'polymer-resin': 'Polymer_Resin.png',
+      'silica': 'Silica.png',
+      'quartz-crystal': 'Quartz_Crystal.png',
+      'alumina-solution': 'Alumina_Solution.png',
+      'nitric-acid': 'Nitric_Acid.png',
+      'reanimated-sam': 'Reanimated_SAM.png',
+      'iron-plate': 'Iron_Plate.png',
+      'iron-rod': 'Iron_Rod.png',
+      'wire': 'Wire.png',
+      'copper-sheet': 'Copper_Sheet.png',
+      'steel-beam': 'Steel_Beam.png',
+      'steel-pipe': 'Steel_Pipe.png',
+      'quickwire': 'Quickwire.png',
+      'empty-canister': 'Empty_Canister.png',
+      'fuel': 'Fuel.png',
+      'packaged-water': 'Packaged_Water.png',
+      'petroleum-coke': 'Petroleum_Coke.png',
+      'black-powder': 'Black_Powder.png',
+      'aluminum-scrap': 'Aluminum_Scrap.png',
+      'packaged-nitrogen-gas': 'Packaged_Nitrogen_Gas.png',
+      'sulfuric-acid': 'Sulfuric_Acid.png',
+      'ficsite-ingot': 'Ficsite_Ingot.png',
+      'screws': 'Screw.png',
+      'cable': 'Cable.png',
+      'encased-beam': 'Encased_Industrial_Beam.png',
+      'stator': 'Stator.png',
+      'ai-limiter': 'AI_Limiter.png',
+      'packaged-fuel': 'Packaged_Fuel.png',
+      'turbofuel': 'Turbofuel.png',
+      'packaged-turbofuel': 'Packaged_Turbofuel.png',
+      'circuit-board': 'Circuit_Board.png',
+      'crystal-oscillator': 'Crystal_Oscillator.png',
+      'nobelisk': 'Nobelisk.png',
+      'aluminum-ingot': 'Aluminum_Ingot.png',
+      'encased-uranium-cell': 'Encased_Uranium_Cell.png',
+      'ficsite-trigon': 'Ficsite_Trigon.png',
+      'reinforced-iron-plate': 'Reinforced_Iron_Plate.png',
+      'rotor': 'Rotor.png',
+      'motor': 'Motor.png',
+      'electromagnetic-control-rod': 'Electromagnetic_Control_Rod.png',
+      'high-speed-connector': 'High-Speed_Connector.png',
+      'alclad-aluminum-sheet': 'Alclad_Aluminum_Sheet.png',
+      'aluminum-casing': 'Aluminum_Casing.png',
+      'empty-fluid-tank': 'Empty_Fluid_Tank.png',
+      'smokeless-powder': 'Smokeless_Powder.png',
+      'diamonds': 'Diamonds.png',
+      'modular-frame': 'Modular_Frame.png',
+      'smart-plating': 'Smart_Plating.png',
+      'heavy-modular-frame': 'Heavy_Modular_Frame.png',
+      'computer': 'Computer.png',
+      'heat-sink': 'Heat_Sink.png',
+      'radio-control-unit': 'Radio_Control_Unit.png',
+      'cooling-system': 'Cooling_System.png',
+      'battery': 'Battery.png',
+      'uranium-fuel-rod': 'Uranium_Fuel_Rod.png',
+      'time-crystal': 'Time_Crystal.png',
+      'fused-modular-frame': 'Fused_Modular_Frame.png',
+      'supercomputer': 'Supercomputer.png',
+      'turbo-motor': 'Turbo_Motor.png',
+      'pressure-conversion-cube': 'Pressure_Conversion_Cube.png',
+      'nuclear-pasta': 'Nuclear_Pasta.png',
+      'superposition-oscillator': 'Superposition_Oscillator.png'
+    };
+
+    const MACHINE_WIKI_ICONS = {
+      'miner mk.1': 'Miner_Mk.1.png',
+      'miner mk.2': 'Miner_Mk.2.png',
+      'miner mk.3': 'Miner_Mk.3.png',
+      'oil extractor': 'Oil_Extractor.png',
+      'water extractor': 'Water_Extractor.png',
+      'resource well': 'Resource_Well_Extractor.png',
+      'packager': 'Packager.png',
+      'blender': 'Blender.png',
+      'smelter': 'Smelter.png',
+      'foundry': 'Foundry.png',
+      'constructor': 'Constructor.png',
+      'assembler': 'Assembler.png',
+      'manufacturer': 'Manufacturer.png',
+      'refinery': 'Refinery.png',
+      'converter': 'Converter.png',
+      'particle accelerator': 'Particle_Accelerator.png',
+      'quantum encoder': 'Quantum_Encoder.png'
+    };
+
+    function getTreeIconHtml(treeName, size = 18, itemId = null) {
+      const icon = TREE_ICONS[treeName] || TREE_ICONS['Iron Ore'];
+      const wikiFile = itemId ? ITEM_WIKI_ICONS[itemId] : null;
+      const fallbackSvg = `<svg viewBox="0 0 24 24" class="w-3.5 h-3.5" fill="none" style="display:${wikiFile ? 'none' : 'block'}">${icon.svg}</svg>`;
+      const imgHtml = wikiFile
+        ? `<img src="${WIKI_BASE + wikiFile}" alt="" loading="lazy" class="w-full h-full object-contain p-0.5" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';">`
+        : '';
+      return `<span class="inline-flex items-center justify-center rounded-md shrink-0 overflow-hidden" style="width:${size}px;height:${size}px;color:${icon.color};background:${icon.bg};border:1px solid ${icon.color}44;">
+        ${imgHtml}${fallbackSvg}
+      </span>`;
+    }
+
+    function getMachineIconHtml(machine) {
+      const m = (machine || '').toLowerCase();
+      const wikiFile = MACHINE_WIKI_ICONS[m];
+      let fallbackSvg = '';
+      if (m.includes('miner') || m.includes('extractor')) {
+        fallbackSvg = '<svg class="w-3 h-3 text-amber-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4l6 6M9 9l6 6M4 20l7-7M12 2l-2 2M20 12l2-2"/></svg>';
+      } else if (m.includes('smelter') || m.includes('foundry')) {
+        fallbackSvg = '<svg class="w-3 h-3 text-orange-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2 3 5 5.5 5 9a5 5 0 01-10 0c0-2 1-3.8 2-5 .3 1.5 1 2.2 2 2.5C11 7 11 4.8 12 3z"/></svg>';
+      } else if (m.includes('refinery')) {
+        fallbackSvg = '<svg class="w-3 h-3 text-purple-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3s5 6 5 10a5 5 0 01-10 0c0-4 5-10 5-10z"/></svg>';
+      } else if (m.includes('quantum') || m.includes('accelerator') || m.includes('converter')) {
+        fallbackSvg = '<svg class="w-3 h-3 text-cyan-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(35 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-35 12 12)"/></svg>';
+      } else if (m.includes('manufacturer')) {
+        fallbackSvg = '<svg class="w-3 h-3 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18V9l-5 3V9l-5 3V6L3 10v10z"/></svg>';
+      } else {
+        fallbackSvg = '<svg class="w-3 h-3 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.09A1.65 1.65 0 0010 3.09V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h.09a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.09a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+      }
+      if (wikiFile) {
+        return `<span class="inline-flex items-center justify-center w-3.5 h-3.5 shrink-0"><img src="${WIKI_BASE + wikiFile}" alt="" loading="lazy" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';"><span style="display:none;">${fallbackSvg}</span></span>`;
+      }
+      return fallbackSvg;
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    function updateWorldTransform() {
+      world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+      zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
+    }
+
+    function getVisibleNodes() {
+      return nodes.filter(n => {
+        if (n.tier > filters.tier) return false;
+        if (filters.tree !== 'all' && n.tree !== filters.tree) return false;
+        const bal = getBalance(n);
+        if (filters.status === 'deficit' && !(bal < 0)) return false;
+        if (filters.status === 'acute' && !(bal <= -100)) return false;
+        if (filters.status === 'balanced' && !(bal === 0)) return false;
+        if (filters.status === 'surplus' && !(bal > 0)) return false;
+        if (filters.search && !n.name.toLowerCase().includes(filters.search.toLowerCase())) return false;
+        return true;
+      });
+    }
+
+    function getConnectedSet(nodeId) {
+      const connectedNodes = new Set([nodeId]);
+      const connectedEdges = new Set();
+
+      // Dopředný i zpětný průchod (celý řetězec)
+      const visitUp = (id) => {
+        EDGES.forEach((e, idx) => {
+          if (e.to === id && !connectedEdges.has(idx)) {
+            connectedEdges.add(idx);
+            if (!connectedNodes.has(e.from)) {
+              connectedNodes.add(e.from);
+              visitUp(e.from);
+            }
+          }
+        });
+      };
+      const visitDown = (id) => {
+        EDGES.forEach((e, idx) => {
+          if (e.from === id && !connectedEdges.has(idx)) {
+            connectedEdges.add(idx);
+            if (!connectedNodes.has(e.to)) {
+              connectedNodes.add(e.to);
+              visitDown(e.to);
+            }
+          }
+        });
+      };
+      visitUp(nodeId);
+      visitDown(nodeId);
+      return { connectedNodes, connectedEdges };
+    }
+
+    // =========================================================================
+    // 2. VYKRESLENÍ HLAVIČEK SLOUPCŮ, UZLŮ A SPOJNIC
+    // =========================================================================
+    function renderColumnHeaders() {
+      columnHeaders.innerHTML = '';
+      COLUMN_TITLES.forEach((title, colIdx) => {
+        const header = document.createElement('div');
+        header.className = 'absolute text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-slate-900/80 border border-slate-700/70 rounded-lg px-3 py-1.5 backdrop-blur-sm';
+        header.style.left = `${60 + colIdx * colWidth}px`;
+        header.style.top = '20px';
+        header.style.width = `${NODE_WIDTH}px`;
+        header.textContent = title;
+        columnHeaders.appendChild(header);
+      });
+    }
+
+    function applySpacing(newColWidth, newRowHeight, activePreset = null, newScale = null) {
+      colWidth = Math.round(newColWidth);
+      rowHeight = Math.round(newRowHeight);
+
+      if (newScale !== null) {
+        spacingScale = Math.round(newScale);
+      } else {
+        spacingScale = Math.round(((colWidth / BASE_COL_WIDTH + rowHeight / BASE_ROW_HEIGHT) / 2) * 100);
+      }
+
+      nodes.forEach(n => {
+        n.x = Math.round(60 + n.col * colWidth);
+        n.y = Math.round(75 + n.row * rowHeight);
+      });
+
+      const scaleInput = document.getElementById('spacingScaleRange');
+      const scaleVal = document.getElementById('spacingScaleValue');
+      const gapXInput = document.getElementById('gapXRange');
+      const gapYInput = document.getElementById('gapYRange');
+      const gapXVal = document.getElementById('gapXValue');
+      const gapYVal = document.getElementById('gapYValue');
+
+      if (scaleInput) scaleInput.value = Math.min(250, Math.max(50, spacingScale));
+      if (scaleVal) scaleVal.textContent = `${spacingScale} %`;
+      if (gapXInput) gapXInput.value = colWidth;
+      if (gapYInput) gapYInput.value = rowHeight;
+      if (gapXVal) gapXVal.textContent = colWidth;
+      if (gapYVal) gapYVal.textContent = rowHeight;
+
+      document.querySelectorAll('.spacing-preset').forEach(btn => {
+        const isActive = activePreset && btn.dataset.spacing === activePreset;
+        btn.className = isActive
+          ? 'spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-sat-orange text-slate-950 font-semibold transition'
+          : 'spacing-preset text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition';
+      });
+
+      renderColumnHeaders();
+      renderGraph();
+      saveState();
+    }
+
+    function renderGraph() {
+      const visibleNodes = getVisibleNodes();
+      const visibleIds = new Set(visibleNodes.map(n => n.id));
+      const activeId = hoveredNodeId || selectedNodeId;
+      const connection = activeId && visibleIds.has(activeId) ? getConnectedSet(activeId) : null;
+
+      // Aktualizace statistik
+      document.getElementById('statVisible').textContent = visibleNodes.length;
+      document.getElementById('statDeficits').textContent = visibleNodes.filter(n => getBalance(n) < 0).length;
+      document.getElementById('statSurplus').textContent = visibleNodes.filter(n => getBalance(n) > 0).length;
+
+      // Vykreslení uzlů
+      nodesLayer.innerHTML = '';
+      visibleNodes.forEach(node => {
+        const balance = getBalance(node);
+        const status = getStatusInfo(balance);
+        const el = document.createElement('div');
+
+        let classes = `node-card status-${status.key}`;
+        if (selectedNodeId === node.id) classes += ' selected';
+        if (connection) {
+          if (connection.connectedNodes.has(node.id)) {
+            classes += ' highlighted';
+          } else {
+            classes += ' dimmed';
+          }
+        }
+
+        el.className = classes;
+        el.dataset.id = node.id;
+        el.style.left = `${node.x}px`;
+        el.style.top = `${node.y}px`;
+
+        const balanceStr = balance > 0 ? `+${balance}` : `${balance}`;
+        const isLocked = !!node.locked;
+        const lockIconSvg = isLocked
+          ? '<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>'
+          : '<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/></svg>';
+
+        el.innerHTML = `
+          <div class="node-header px-2.5 py-1.5 rounded-t-[8px] border-b flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 min-w-0">
+              ${getTreeIconHtml(node.tree, 24, node.id)}
+              <span class="text-xs font-bold text-white truncate" title="${node.name}">${node.name}</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" data-lock-toggle="${node.id}" title="${isLocked ? 'Odemknout tento uzel' : 'Uzamknout tento uzel'}" class="w-5 h-5 flex items-center justify-center rounded transition ${isLocked ? 'bg-red-500/25 text-red-300 border border-red-500/40' : 'text-slate-400 hover:text-white hover:bg-slate-800/80'}">
+                ${lockIconSvg}
+              </button>
+              <span class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-900/80 text-sat-orange border border-sat-orange/25">T${node.tier}</span>
+            </div>
+          </div>
+          <div class="px-2.5 py-2 space-y-1.5">
+            <div class="flex items-center justify-between text-[10px] text-slate-400 gap-1">
+              <span class="flex items-center gap-1 truncate" title="${node.machine}">
+                ${getMachineIconHtml(node.machine)}
+                <span class="truncate">${node.machine}</span>
+              </span>
+              <span class="font-mono text-slate-300 shrink-0">${node.rate}</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1 pt-1 border-t border-slate-800/80 text-[10px] font-mono">
+              <div>
+                <div class="text-[9px] text-slate-500">VÝR</div>
+                <div class="text-emerald-400 font-semibold">${node.prod}</div>
+              </div>
+              <div>
+                <div class="text-[9px] text-slate-500">ODB</div>
+                <div class="text-orange-400 font-semibold">${node.cons}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[9px] text-slate-500">BIL</div>
+                <div class="font-bold ${status.textClass}">${balanceStr}</div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        el.addEventListener('mouseenter', () => {
+          if (draggingNode) return;
+          hoveredNodeId = node.id;
+          applyHighlight();
+        });
+        el.addEventListener('mouseleave', () => {
+          if (draggingNode) return;
+          hoveredNodeId = null;
+          applyHighlight();
+        });
+
+        // Přetahování uzlu a kliknutí
+        const lockBtn = el.querySelector(`[data-lock-toggle="${node.id}"]`);
+        if (lockBtn) {
+          lockBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+          lockBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            pushHistory();
+            node.locked = !node.locked;
+            saveState();
+            renderGraph();
+            if (selectedNodeId === node.id) openInspector(node.id);
+            showToast(node.locked ? `Uzel ${node.name} uzamčen.` : `Uzel ${node.name} odemčen.`);
+          });
+        }
+
+        el.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          if (nodesLocked || node.locked) {
+            openInspector(node.id);
+            return;
+          }
+          draggingNode = node;
+          dragMoved = false;
+          el._beforeDragSnapshot = getCurrentSnapshot();
+          el.classList.add('dragging');
+          const rect = viewport.getBoundingClientRect();
+          const worldX = (e.clientX - rect.left - view.x) / view.scale;
+          const worldY = (e.clientY - rect.top - view.y) / view.scale;
+          dragOffset.x = worldX - node.x;
+          dragOffset.y = worldY - node.y;
+        });
+
+        nodesLayer.appendChild(el);
+      });
+
+      renderEdges(visibleIds, connection);
+    }
+
+    function renderEdges(visibleIds, connection) {
+      edgesGroup.innerHTML = '';
+      const nodeMap = new Map(nodes.map(n => [n.id, n]));
+
+      EDGES.forEach((edge, idx) => {
+        if (!visibleIds.has(edge.from) || !visibleIds.has(edge.to)) return;
+        const fromNode = nodeMap.get(edge.from);
+        const toNode = nodeMap.get(edge.to);
+        if (!fromNode || !toNode) return;
+
+        const x1 = fromNode.x + NODE_WIDTH;
+        const y1 = fromNode.y + NODE_HEIGHT / 2;
+        const x2 = toNode.x;
+        const y2 = toNode.y + NODE_HEIGHT / 2;
+        const dx = Math.max(55, Math.abs(x2 - x1) * 0.48);
+
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+
+        const fromBal = getBalance(fromNode);
+        let strokeColor = '#475569';
+        let marker = 'url(#arrow-default)';
+        let strokeWidth = 1.8;
+
+        const isHighlighted = connection && connection.connectedEdges.has(idx);
+        const isDimmed = connection && !connection.connectedEdges.has(idx);
+
+        if (isHighlighted) {
+          strokeColor = fromBal <= -100 ? '#ef4444' : '#fa9549';
+          marker = fromBal <= -100 ? 'url(#arrow-acute)' : 'url(#arrow-active)';
+          strokeWidth = 2.6;
+        } else if (fromBal <= -100) {
+          strokeColor = 'rgba(239, 68, 68, 0.55)';
+          marker = 'url(#arrow-acute)';
+        } else if (fromBal > 0) {
+          strokeColor = 'rgba(34, 197, 94, 0.45)';
+          marker = 'url(#arrow-surplus)';
+        }
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('stroke', strokeColor);
+        path.setAttribute('stroke-width', strokeWidth);
+        path.setAttribute('marker-end', marker);
+        path.setAttribute('class', `edge-path ${isDimmed ? 'edge-dimmed' : ''} ${isHighlighted ? 'edge-highlighted' : ''}`);
+        path.dataset.idx = idx;
+        edgesGroup.appendChild(path);
+
+        // Štítek rychlosti uprostřed křivky
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        const labelGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        labelGroup.setAttribute('class', isDimmed ? 'edge-dimmed' : '');
+
+        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        const textWidth = edge.rate.length * 6.2 + 8;
+        bg.setAttribute('x', mx - textWidth / 2);
+        bg.setAttribute('y', my - 8);
+        bg.setAttribute('width', textWidth);
+        bg.setAttribute('height', 15);
+        bg.setAttribute('rx', 4);
+        bg.setAttribute('fill', isHighlighted ? '#1e293b' : '#0f172a');
+        bg.setAttribute('stroke', isHighlighted ? strokeColor : '#334155');
+        bg.setAttribute('stroke-width', '0.8');
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('x', mx);
+        text.setAttribute('y', my + 3);
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('fill', isHighlighted ? '#fde68a' : '#94a3b8');
+        text.setAttribute('class', 'edge-label-text');
+        text.textContent = edge.rate;
+
+        labelGroup.appendChild(bg);
+        labelGroup.appendChild(text);
+        edgesGroup.appendChild(labelGroup);
+      });
+    }
+
+    function applyHighlight() {
+      const visibleIds = new Set(getVisibleNodes().map(n => n.id));
+      const activeId = hoveredNodeId || selectedNodeId;
+      const connection = activeId && visibleIds.has(activeId) ? getConnectedSet(activeId) : null;
+
+      document.querySelectorAll('.node-card').forEach(el => {
+        const id = el.dataset.id;
+        el.classList.toggle('selected', id === selectedNodeId);
+        if (connection) {
+          el.classList.toggle('highlighted', connection.connectedNodes.has(id));
+          el.classList.toggle('dimmed', !connection.connectedNodes.has(id));
+        } else {
+          el.classList.remove('highlighted', 'dimmed');
+        }
+      });
+
+      renderEdges(visibleIds, connection);
+    }
+
+    // =========================================================================
+    // 3. INSPEKTOR VYBRANÉHO UZLU
+    // =========================================================================
+    function openInspector(nodeId) {
+      const node = nodes.find(n => n.id === nodeId);
+      if (!node) return;
+      selectedNodeId = nodeId;
+
+      const balance = getBalance(node);
+      const status = getStatusInfo(balance);
+      const isLocked = !!node.locked;
+
+      document.getElementById('inspTierBadge').textContent = `Tier ${node.tier}${isLocked ? ' • Uzamčeno' : ''}`;
+      document.getElementById('inspTitle').innerHTML = `<span class="inline-flex items-center gap-2">${getTreeIconHtml(node.tree, 28, node.id)}<span>${node.name}</span></span>`;
+      document.getElementById('inspMachine').innerHTML = `<span class="inline-flex items-center gap-1.5">${getMachineIconHtml(node.machine)}<span>${node.machine}</span></span>`;
+      document.getElementById('inspTree').textContent = node.tree;
+      document.getElementById('inspStdRate').textContent = node.rate;
+      document.getElementById('inspProdInput').value = node.prod;
+      document.getElementById('inspConsInput').value = node.cons;
+
+      const balEl = document.getElementById('inspBalanceVal');
+      balEl.textContent = balance > 0 ? `+${balance}` : `${balance}`;
+      balEl.className = `font-mono text-sm font-bold ${status.textClass}`;
+
+      const badge = document.getElementById('inspStatusBadge');
+      badge.textContent = status.label;
+      badge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full ${status.badgeClass}`;
+
+      const nodeMap = new Map(nodes.map(n => [n.id, n]));
+      const inputs = EDGES.filter(e => e.to === node.id);
+      const outputs = EDGES.filter(e => e.from === node.id);
+
+      document.getElementById('inspInputsList').innerHTML = inputs.length
+        ? inputs.map(e => {
+            const src = nodeMap.get(e.from);
+            const cross = src && src.tree !== node.tree ? `<span class="text-[9px] text-amber-400 ml-1">(${src.tree})</span>` : '';
+            return `<button onclick="focusNode('${e.from}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-800 transition text-left">
+              <span class="text-slate-200 truncate">${src ? src.name : e.from}${cross}</span>
+              <span class="font-mono text-[11px] text-sat-orange shrink-0 ml-2">${e.rate}</span>
+            </button>`;
+          }).join('')
+        : '<div class="text-slate-500 italic">Základní surovina (žádné vstupy)</div>';
+
+      document.getElementById('inspOutputsList').innerHTML = outputs.length
+        ? outputs.map(e => {
+            const dst = nodeMap.get(e.to);
+            const cross = dst && dst.tree !== node.tree ? `<span class="text-[9px] text-amber-400 ml-1">(${dst.tree})</span>` : '';
+            return `<button onclick="focusNode('${e.to}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-800 transition text-left">
+              <span class="text-slate-200 truncate">${dst ? dst.name : e.to}${cross}</span>
+              <span class="font-mono text-[11px] text-sat-orange shrink-0 ml-2">${e.rate}</span>
+            </button>`;
+          }).join('')
+        : '<div class="text-slate-500 italic">Koncový produkt (nikde se nepoužívá)</div>';
+
+      inspector.classList.remove('hidden', 'translate-x-full', 'md:hidden');
+      applyHighlight();
+    }
+
+    function closeInspector() {
+      selectedNodeId = null;
+      inspector.classList.add('hidden', 'translate-x-full', 'md:hidden');
+      applyHighlight();
+    }
+
+    window.focusNode = function(nodeId) {
+      const node = nodes.find(n => n.id === nodeId);
+      if (!node) return;
+      if (node.tier > filters.tier) {
+        filters.tier = node.tier;
+        document.getElementById('tierRange').value = node.tier;
+        document.getElementById('tierValue').textContent = node.tier;
+        renderGraph();
+      }
+      const rect = viewport.getBoundingClientRect();
+      view.x = rect.width / 2 - (node.x + NODE_WIDTH / 2) * view.scale;
+      view.y = rect.height / 2 - (node.y + NODE_HEIGHT / 2) * view.scale;
+      updateWorldTransform();
+      openInspector(nodeId);
+    };
+
+    document.getElementById('closeInspectorBtn').addEventListener('click', closeInspector);
+
+    document.getElementById('inspSaveBtn').addEventListener('click', () => {
+      if (!selectedNodeId) return;
+      const node = nodes.find(n => n.id === selectedNodeId);
+      if (!node) return;
+      pushHistory();
+      node.prod = parseFloat(document.getElementById('inspProdInput').value) || 0;
+      node.cons = parseFloat(document.getElementById('inspConsInput').value) || 0;
+      renderGraph();
+      openInspector(selectedNodeId);
+      saveState();
+      showToast(`Uloženo: ${node.name} (Bilance: ${getBalance(node)})`);
+    });
+
+    // =========================================================================
+    // 4. INTERAKCE PLÁTNA (PAN, ZOOM, DRAG UZLŮ)
+    // =========================================================================
+    viewport.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.node-card') || e.target.closest('button')) return;
+      isPanning = true;
+      panStart.x = e.clientX - view.x;
+      panStart.y = e.clientY - view.y;
+      viewport.classList.add('grabbing');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (draggingNode) {
+        dragMoved = true;
+        const rect = viewport.getBoundingClientRect();
+        const worldX = (e.clientX - rect.left - view.x) / view.scale;
+        const worldY = (e.clientY - rect.top - view.y) / view.scale;
+        draggingNode.x = Math.round(worldX - dragOffset.x);
+        draggingNode.y = Math.round(worldY - dragOffset.y);
+        const el = document.querySelector(`.node-card[data-id="${draggingNode.id}"]`);
+        if (el) {
+          el.style.left = `${draggingNode.x}px`;
+          el.style.top = `${draggingNode.y}px`;
+        }
+        const visibleIds = new Set(getVisibleNodes().map(n => n.id));
+        const activeId = hoveredNodeId || selectedNodeId;
+        const connection = activeId && visibleIds.has(activeId) ? getConnectedSet(activeId) : null;
+        renderEdges(visibleIds, connection);
+        return;
+      }
+
+      if (isPanning) {
+        view.x = e.clientX - panStart.x;
+        view.y = e.clientY - panStart.y;
+        updateWorldTransform();
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (draggingNode) {
+        const el = document.querySelector(`.node-card[data-id="${draggingNode.id}"]`);
+        if (el) el.classList.remove('dragging');
+        if (!dragMoved) {
+          openInspector(draggingNode.id);
+        } else {
+          if (el && el._beforeDragSnapshot) {
+            pushHistory(el._beforeDragSnapshot);
+            delete el._beforeDragSnapshot;
+          }
+          saveState();
+        }
+        draggingNode = null;
+      }
+      if (isPanning) {
+        isPanning = false;
+        viewport.classList.remove('grabbing');
+        saveState();
+      }
+    });
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
+      const newScale = Math.min(2.2, Math.max(0.08, view.scale * zoomFactor));
+
+      view.x = mx - (mx - view.x) * (newScale / view.scale);
+      view.y = my - (my - view.y) * (newScale / view.scale);
+      view.scale = newScale;
+      updateWorldTransform();
+    }, { passive: false });
+
+    document.getElementById('zoomInBtn').addEventListener('click', () => {
+      view.scale = Math.min(2.2, view.scale * 1.15);
+      updateWorldTransform();
+    });
+
+    document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      view.scale = Math.max(0.08, view.scale / 1.15);
+      updateWorldTransform();
+    });
+
+    document.getElementById('resetViewBtn').addEventListener('click', () => {
+      view = { x: 24, y: 20, scale: 0.62 };
+      updateWorldTransform();
+      saveState();
+    });
+
+    document.getElementById('resetPositionsBtn').addEventListener('click', () => {
+      pushHistory();
+      nodes.forEach(n => {
+        n.x = Math.round(60 + n.col * colWidth);
+        n.y = Math.round(75 + n.row * rowHeight);
+      });
+      view = { x: 24, y: 20, scale: 0.62 };
+      renderColumnHeaders();
+      renderGraph();
+      updateWorldTransform();
+      saveState();
+      showToast('Uzly byly vráceny na výchozí polohu.');
+    });
+
+    document.getElementById('undoBtn').addEventListener('click', performUndo);
+    document.getElementById('redoBtn').addEventListener('click', performRedo);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        performUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        performRedo();
+      }
+    });
+
+    document.getElementById('lockNodesBtn').addEventListener('click', () => {
+      pushHistory();
+      nodesLocked = !nodesLocked;
+      updateLockButtonUI();
+      saveState();
+      showToast(nodesLocked ? 'Všechny uzly jsou uzamčeny.' : 'Všechny uzly jsou odemčeny.');
+    });
+
+    // Presety / Profily
+    document.getElementById('profileSelect').addEventListener('change', (e) => {
+      const nextName = e.target.value;
+      if (!profiles[nextName]) return;
+      if (nextName === DEFAULT_PROFILE_NAME) {
+        profiles[DEFAULT_PROFILE_NAME] = createFactoryDefaultSnapshot();
+      }
+      activeProfileName = nextName;
+      clearHistory();
+      applySnapshot(profiles[activeProfileName]);
+      saveProfilesToStorage();
+      refreshAllUI();
+      showToast(nextName === DEFAULT_PROFILE_NAME ? 'Profil Výchozí byl vyresetován na původní stav.' : `Načten profil: ${activeProfileName}`);
+    });
+
+    document.getElementById('saveProfileBtn').addEventListener('click', () => {
+      const modal = document.getElementById('newProfileModal');
+      const input = document.getElementById('newProfileNameInput');
+      if (!modal || !input) return;
+      input.value = `Profil ${Object.keys(profiles).length}`;
+      modal.classList.remove('hidden');
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 20);
+    });
+
+    function closeNewProfileModal() {
+      const modal = document.getElementById('newProfileModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function createNewProfileFromModal() {
+      const input = document.getElementById('newProfileNameInput');
+      if (!input) return;
+      const trimmed = input.value.trim();
+      if (!trimmed) {
+        showToast('Zadej prosím název profilu.');
+        return;
+      }
+      if (trimmed === DEFAULT_PROFILE_NAME) {
+        showToast('Profil "Výchozí" je chráněný. Zvol prosím jiný název.');
+        return;
+      }
+      profiles[trimmed] = getCurrentSnapshot();
+      activeProfileName = trimmed;
+      saveState();
+      syncProfileUI();
+      closeNewProfileModal();
+      showToast(`Vytvořen a aktivován profil: ${trimmed}`);
+    }
+
+    document.getElementById('cancelNewProfileBtn').addEventListener('click', closeNewProfileModal);
+    document.getElementById('confirmNewProfileBtn').addEventListener('click', createNewProfileFromModal);
+    document.getElementById('newProfileNameInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') createNewProfileFromModal();
+      if (e.key === 'Escape') closeNewProfileModal();
+    });
+    document.getElementById('newProfileModal').addEventListener('click', (e) => {
+      if (e.target.id === 'newProfileModal') closeNewProfileModal();
+    });
+
+    document.getElementById('deleteProfileBtn').addEventListener('click', () => {
+      if (activeProfileName === DEFAULT_PROFILE_NAME) {
+        showToast('Profil "Výchozí" nelze smazat.');
+        return;
+      }
+      const names = Object.keys(profiles);
+      if (names.length <= 1) {
+        showToast('Nelze smazat poslední profil.');
+        return;
+      }
+      const deleted = activeProfileName;
+      delete profiles[deleted];
+      activeProfileName = DEFAULT_PROFILE_NAME;
+      profiles[DEFAULT_PROFILE_NAME] = createFactoryDefaultSnapshot();
+      applySnapshot(profiles[activeProfileName]);
+      saveProfilesToStorage();
+      refreshAllUI();
+      showToast(`Profil "${deleted}" byl smazán.`);
+    });
+
+    // Ovládání rozestupů (tlačítka, Master slider i posuvníky X / Y)
+    document.querySelectorAll('.spacing-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const preset = SPACING_PRESETS[btn.dataset.spacing];
+        if (!preset) return;
+        pushHistory();
+        applySpacing(preset.x, preset.y, btn.dataset.spacing, preset.scale);
+      });
+    });
+
+    document.getElementById('spacingScaleRange').addEventListener('input', (e) => {
+      const pct = parseInt(e.target.value, 10);
+      const factor = pct / 100;
+      applySpacing(
+        Math.round(BASE_COL_WIDTH * factor),
+        Math.round(BASE_ROW_HEIGHT * factor),
+        null,
+        pct
+      );
+    });
+
+    document.getElementById('gapXRange').addEventListener('input', (e) => {
+      applySpacing(parseInt(e.target.value, 10), rowHeight, null, null);
+    });
+
+    document.getElementById('gapYRange').addEventListener('input', (e) => {
+      applySpacing(colWidth, parseInt(e.target.value, 10), null, null);
+    });
+
+    // =========================================================================
+    // 5. FILTRY A VYHLEDÁVÁNÍ
+    // =========================================================================
+    document.getElementById('tierRange').addEventListener('input', (e) => {
+      filters.tier = parseInt(e.target.value, 10);
+      document.getElementById('tierValue').textContent = filters.tier;
+      renderGraph();
+    });
+
+    document.getElementById('treeFilter').addEventListener('change', (e) => {
+      filters.tree = e.target.value;
+      renderGraph();
+    });
+
+    document.getElementById('statusFilter').addEventListener('change', (e) => {
+      filters.status = e.target.value;
+      renderGraph();
+    });
+
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      filters.search = e.target.value.trim();
+      renderGraph();
+    });
+
+    // =========================================================================
+    // 6. IMPORT CSV (Z GOOGLE TABULKY "Všechny položky (Data)")
+    // =========================================================================
+    const SHEET_SYNC_URL_KEY = 'satisfactory_mapa_sheet_csv_url';
+    const SHEET_AUTO_SYNC_KEY = 'satisfactory_mapa_sheet_auto_sync';
+
+    function applyCsvText(text) {
+      const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+      if (lines.length < 2) {
+        showToast('CSV soubor je prázdný nebo nemá hlavičku.');
+        return 0;
+      }
+      const sep = lines[0].includes(';') ? ';' : ',';
+      const headers = lines[0].split(sep).map(h => h.replace(/"/g, '').trim().toLowerCase());
+
+      const idxName = headers.findIndex(h => h.includes('název') || h.includes('nazev') || h.includes('name') || h.includes('položka'));
+      const idxCons = headers.findIndex(h => h.includes('odběr') || h.includes('odber') || h.includes('spotřeb') || h.includes('cons'));
+      const idxProd = headers.findIndex(h => h.includes('výroba') || h.includes('vyroba') || h.includes('prod'));
+      const idxTier = headers.findIndex(h => h.includes('tier'));
+
+      let updatedCount = 0;
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(sep).map(c => c.replace(/"/g, '').trim());
+        const rawName = cols[idxName >= 0 ? idxName : 0];
+        if (!rawName) continue;
+
+        const match = nodes.find(n => n.name.toLowerCase() === rawName.toLowerCase());
+        if (match) {
+          const parseNum = (val) => {
+            if (!val) return 0;
+            return parseFloat(val.replace(',', '.').replace(/[^0-9.-]/g, '')) || 0;
+          };
+          if (idxProd >= 0) match.prod = parseNum(cols[idxProd]);
+          if (idxCons >= 0) match.cons = parseNum(cols[idxCons]);
+          if (idxTier >= 0 && cols[idxTier] !== '') match.tier = parseInt(cols[idxTier], 10) || match.tier;
+          updatedCount++;
+        }
+      }
+
+      renderGraph();
+      if (selectedNodeId) openInspector(selectedNodeId);
+      saveState();
+      return updatedCount;
+    }
+
+    async function syncFromGoogleSheet(url, silent = false) {
+      if (!url) return;
+      try {
+        const cacheBust = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+        const res = await fetch(cacheBust);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const csvText = await res.text();
+        const count = applyCsvText(csvText);
+        if (!silent) {
+          showToast(`Synchronizováno z Google Tabulky: aktualizováno ${count} položek.`);
+        }
+      } catch (err) {
+        console.error(err);
+        if (!silent) {
+          showToast('Synchronizace selhala. Zkontroluj, že je list publikovaný jako CSV.');
+        }
+      }
+    }
+
+    document.getElementById('syncSheetBtn').addEventListener('click', () => {
+      const modal = document.getElementById('syncSheetModal');
+      const urlInput = document.getElementById('sheetCsvUrlInput');
+      const autoCb = document.getElementById('autoSyncCheckbox');
+      urlInput.value = localStorage.getItem(SHEET_SYNC_URL_KEY) || '';
+      autoCb.checked = localStorage.getItem(SHEET_AUTO_SYNC_KEY) === '1';
+      modal.classList.remove('hidden');
+    });
+
+    document.getElementById('cancelSyncSheetBtn').addEventListener('click', () => {
+      document.getElementById('syncSheetModal').classList.add('hidden');
+    });
+
+    document.getElementById('syncSheetModal').addEventListener('click', (e) => {
+      if (e.target.id === 'syncSheetModal') {
+        document.getElementById('syncSheetModal').classList.add('hidden');
+      }
+    });
+
+    document.getElementById('runSyncSheetBtn').addEventListener('click', async () => {
+      const url = document.getElementById('sheetCsvUrlInput').value.trim();
+      const auto = document.getElementById('autoSyncCheckbox').checked;
+      if (!url) {
+        showToast('Vlož prosím URL adresu publikovaného CSV.');
+        return;
+      }
+      localStorage.setItem(SHEET_SYNC_URL_KEY, url);
+      localStorage.setItem(SHEET_AUTO_SYNC_KEY, auto ? '1' : '0');
+      document.getElementById('syncSheetModal').classList.add('hidden');
+      showToast('Stahuji data z Google Tabulky...');
+      await syncFromGoogleSheet(url, false);
+    });
+
+    document.getElementById('csvInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const updatedCount = applyCsvText(evt.target.result);
+          showToast(`Import dokončen: aktualizováno ${updatedCount} položek z CSV.`);
+        } catch (err) {
+          console.error(err);
+          showToast('Chyba při čtení CSV souboru.');
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+      e.target.value = '';
+    });
+
+    // Inicializace
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      refreshAllUI();
+      if (localStorage.getItem(SHEET_AUTO_SYNC_KEY) === '1') {
+        const savedUrl = localStorage.getItem(SHEET_SYNC_URL_KEY);
+        if (savedUrl) syncFromGoogleSheet(savedUrl, true);
+      }
+    });
+  </script>
+</body>
+</html>
